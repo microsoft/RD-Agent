@@ -1,8 +1,6 @@
 from typing import Optional
 
-from pydantic_ai.mcp import MCPServerStreamableHTTP
-
-from rdagent.components.agent.base import PAIAgent
+from rdagent.components.agent.base import MCPServerStreamableHTTP, PAIAgent
 from rdagent.components.agent.context7.conf import SETTINGS
 from rdagent.log import rdagent_logger as logger
 from rdagent.utils.agent.tpl import T
@@ -14,6 +12,10 @@ class Agent(PAIAgent):
     """
 
     def __init__(self):
+        if MCPServerStreamableHTTP is None:
+            raise ImportError(
+                "MCPServerStreamableHTTP requires pydantic-ai-slim[mcp]>=1.66.0; install or upgrade pydantic-ai-slim."
+            )
         toolsets = [MCPServerStreamableHTTP(SETTINGS.url, timeout=SETTINGS.timeout)]
 
         super().__init__(
