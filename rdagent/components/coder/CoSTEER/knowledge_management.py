@@ -495,6 +495,8 @@ class CoSTEERRAGStrategyV2(CoSTEERRAGStrategy):
         UndirectedNode | str
     ]:  # Hardcode: Raised errors, existed error nodes + not existed error nodes(here, they are strs)
         if feedback_type == "execution":
+            # Python 3.11+ adds marker-only lines (e.g. "~~^~~") under the failing source line.
+            single_feedback = re.sub(r"^[ \t]*[~^]+[ \t]*\r?\n", "", single_feedback, flags=re.MULTILINE)
             match = re.search(
                 r'File "(?P<file>.+)", line (?P<line>\d+), in (?P<function>.+)\n\s+(?P<error_line>.+)\n(?P<error_type>\w+): (?P<error_message>.+)',
                 single_feedback,
