@@ -96,6 +96,20 @@ class TestExtractFunctionBody(unittest.TestCase):
 
 
 class TestSplitCodeSections(unittest.TestCase):
+    def test_marker_uses_literal_section_name(self):
+        code = r'print("Section: She said \"hi\" #1")  # print("ignored")'
+
+        header, sections, names = split_code_sections(code)
+
+        self.assertIsNone(header)
+        self.assertListEqual(sections, [code])
+        self.assertListEqual(names, ['She said "hi" #1'])
+
+    def test_malformed_marker_keeps_regex_name(self):
+        code = "print(\"Section: Load')"
+
+        self.assertEqual(split_code_sections(code), (None, [code], ["Load"]))
+
     def test_happy_path(self):
         code = S(
             [
@@ -981,6 +995,28 @@ class TestExtractTopLevelFunctions(unittest.TestCase):
 
 
 class TestSplitCodeAndOutputIntoSections(unittest.TestCase):
+    def test_inline_comment_preserves_output_alignment(self):
+        output = "Section: Load\nLoaded 100 samples\nSection: Fit\nAccuracy: 0.95"
+        for suffix in ("", '  # print("info")'):
+            with self.subTest(suffix=suffix):
+                marker = 'print("Section: Load")' + suffix
+                code = S(
+                    [
+                        "def main():",
+                        f"    {marker}",
+                        '    print("Loaded 100 samples")',
+                        '    print("Section: Fit")',
+                        '    print("Accuracy: 0.95")',
+                    ]
+                )
+
+                sections = split_code_and_output_into_sections(code, output)
+
+                self.assertListEqual([section["name"] for section in sections], [None, "Load", "Fit"])
+                self.assertEqual(sections[1]["code"], marker + '\nprint("Loaded 100 samples")')
+                self.assertEqual(sections[1]["output"], "Section: Load\nLoaded 100 samples")
+                self.assertEqual(sections[2]["output"], "Section: Fit\nAccuracy: 0.95")
+
     def test_happy_path(self):
         code = S(
             [

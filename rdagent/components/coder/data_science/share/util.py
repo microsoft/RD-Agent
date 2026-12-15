@@ -2,6 +2,7 @@ import ast
 import io
 import re
 import tokenize
+from collections.abc import Callable
 from itertools import zip_longest
 from typing import List, Optional, Set, Tuple, TypedDict
 
@@ -37,7 +38,11 @@ def extract_function_body(source_code: str, function_name: str) -> Optional[str]
 
 
 def split_sections(
-    text: str, section_header_regex: str, known_sections: Optional[list[str]] = None
+    text: str,
+    section_header_regex: str,
+    known_sections: Optional[list[str]] = None,
+    *,
+    section_name_from_line: Optional[Callable[[str], Optional[str]]] = None,
 ) -> tuple[Optional[str], list[str], list[str]]:
     """
     Split text into sections based on the section headers.
@@ -49,6 +54,12 @@ def split_sections(
     for line in text.splitlines():
         match = re.match(section_header_regex, line)
         extracted_section_name = match.group(1).strip() if match else None
+        if extracted_section_name and section_name_from_line is not None:
+            try:
+                extracted_section_name = section_name_from_line(line) or extracted_section_name
+            except SyntaxError:
+                # Keep the regex fallback for malformed marker lines.
+                pass
         if extracted_section_name and (
             not known_sections
             or (
@@ -76,11 +87,15 @@ def split_sections(
     return header_section, sections, section_names
 
 
-def split_code_sections(source_code: str) -> tuple[Optional[str], list[str]]:
+def split_code_sections(source_code: str) -> tuple[Optional[str], list[str], list[str]]:
     """
     Split code into sections based on the section headers.
     """
-    return split_sections(source_code, r'^print\(["\']Section: (.+)["\']\)')
+    return split_sections(
+        source_code,
+        r'^print\(["\']Section: (.+)["\']\)',
+        section_name_from_line=extract_first_section_name_from_code,
+    )
 
 
 def split_output_sections(stdout: str, known_sections: list[str]) -> tuple[Optional[str], list[str]]:
