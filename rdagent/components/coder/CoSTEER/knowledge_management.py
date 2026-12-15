@@ -496,7 +496,10 @@ class CoSTEERRAGStrategyV2(CoSTEERRAGStrategy):
     ]:  # Hardcode: Raised errors, existed error nodes + not existed error nodes(here, they are strs)
         if feedback_type == "execution":
             match = re.search(
-                r'File "(?P<file>.+)", line (?P<line>\d+), in (?P<function>.+)\n\s+(?P<error_line>.+)\n(?P<error_type>\w+): (?P<error_message>.+)',
+                r'File "(?P<file>.+)", line (?P<line>\d+), in (?P<function>.+)\n'
+                r"\s+(?P<error_line>.+)\n"
+                r"(?:[ \t]*[~^][ \t~^]*\n)?"
+                r"(?P<error_type>\w+): (?P<error_message>.+)",
                 single_feedback,
             )
             if match:
