@@ -134,9 +134,15 @@ class CoSTEERQueriedKnowledge(QueriedKnowledge):
         This class is a data holder, initialization does not return any value.
     """
 
-    def __init__(self, success_task_to_knowledge_dict: dict = {}, failed_task_info_set: set = set()) -> None:
-        self.success_task_to_knowledge_dict = success_task_to_knowledge_dict
-        self.failed_task_info_set = failed_task_info_set
+    def __init__(
+        self,
+        success_task_to_knowledge_dict: dict | None = None,
+        failed_task_info_set: set | None = None,
+    ) -> None:
+        self.success_task_to_knowledge_dict = (
+            {} if success_task_to_knowledge_dict is None else success_task_to_knowledge_dict
+        )
+        self.failed_task_info_set = set() if failed_task_info_set is None else failed_task_info_set
 
 
 class CoSTEERKnowledgeBaseV1(EvolvingKnowledgeBase):
@@ -158,12 +164,14 @@ class CoSTEERQueriedKnowledgeV1(CoSTEERQueriedKnowledge):
     def __init__(
         self,
         *args,
-        task_to_former_failed_traces: dict = {},
-        task_to_similar_task_successful_knowledge: dict = {},
+        task_to_former_failed_traces: dict | None = None,
+        task_to_similar_task_successful_knowledge: dict | None = None,
         **kwargs,
     ) -> None:
-        self.task_to_former_failed_traces = task_to_former_failed_traces
-        self.task_to_similar_task_successful_knowledge = task_to_similar_task_successful_knowledge
+        self.task_to_former_failed_traces = {} if task_to_former_failed_traces is None else task_to_former_failed_traces
+        self.task_to_similar_task_successful_knowledge = (
+            {} if task_to_similar_task_successful_knowledge is None else task_to_similar_task_successful_knowledge
+        )
         super().__init__(*args, **kwargs)
 
 
@@ -340,12 +348,14 @@ class CoSTEERQueriedKnowledgeV2(CoSTEERQueriedKnowledgeV1):
     # Aggregation of knowledge
     def __init__(
         self,
-        task_to_former_failed_traces: dict = {},
-        task_to_similar_task_successful_knowledge: dict = {},
-        task_to_similar_error_successful_knowledge: dict = {},
+        task_to_former_failed_traces: dict | None = None,
+        task_to_similar_task_successful_knowledge: dict | None = None,
+        task_to_similar_error_successful_knowledge: dict | None = None,
         **kwargs,
     ) -> None:
-        self.task_to_similar_error_successful_knowledge = task_to_similar_error_successful_knowledge
+        self.task_to_similar_error_successful_knowledge = (
+            {} if task_to_similar_error_successful_knowledge is None else task_to_similar_error_successful_knowledge
+        )
         super().__init__(
             task_to_former_failed_traces=task_to_former_failed_traces,
             task_to_similar_task_successful_knowledge=task_to_similar_task_successful_knowledge,
