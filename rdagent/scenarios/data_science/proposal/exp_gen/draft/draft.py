@@ -35,14 +35,14 @@ class DSDraftExpGen(ExpGen):
         exp_and_feedback_desc: str | None = None,
         former_task: str | None = None,
     ) -> dict:
-        system_prompt = T(".prompts:task_gen.system").r(
+        system_prompt = T("scenarios.data_science.proposal.exp_gen.prompts:task_gen.system").r(
             targets=targets,
             scenario=scenario_desc,
             task_specification=spec,
             hypothesis=hypothesis,
             task_output_format=task_output_format,
         )
-        user_prompt = T(".prompts:task_gen.user").r(
+        user_prompt = T("scenarios.data_science.proposal.exp_gen.prompts:task_gen.user").r(
             targets=targets,
             hypothesis=hypothesis,
             workspace_code=workspace_code,
@@ -113,7 +113,9 @@ class DSDraftExpGen(ExpGen):
             targets=component,
             scenario_desc=scenario_desc,
             spec=spec,
-            task_output_format=T(f".prompts:output_format.{component_prompt_key or component.lower()}").r(),
+            task_output_format=T(
+                f"scenarios.data_science.proposal.exp_gen.prompts:output_format.{component_prompt_key or component.lower()}"
+            ).r(),
             former_task=former_tasks_desc if former_tasks_desc else None,
         )
 
