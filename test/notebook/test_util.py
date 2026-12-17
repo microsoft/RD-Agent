@@ -1,3 +1,4 @@
+import ast
 import os
 import unittest
 
@@ -780,6 +781,68 @@ class TestRemoveFunction(unittest.TestCase):
             ]
         )
         self.assertEqual(cleaned_code, expected_code)
+
+    def test_removes_decorators_with_function(self):
+        """Decorators of main must be removed with it, not left dangling (#1561)."""
+        code = S(
+            [
+                "from functools import lru_cache",
+                "@lru_cache(maxsize=1)",
+                "def main():",
+                '    print("Section: Result")',
+                "    print(42)",
+                "",
+                'if __name__ == "__main__":',
+                "    main()",
+            ]
+        )
+        cleaned_code = remove_function(code, "main")
+        expected_code = S(
+            [
+                "from functools import lru_cache",
+                "",
+                'if __name__ == "__main__":',
+                "    main()",
+            ]
+        )
+        self.assertEqual(cleaned_code, expected_code)
+        # The result must remain parseable (a dangling decorator is a SyntaxError).
+        ast.parse(cleaned_code)
+
+    def test_decorator_not_transferred_to_next_function(self):
+        """A removed main's decorator must not attach to the following function (#1561)."""
+        code = S(
+            [
+                "from functools import lru_cache",
+                "@lru_cache(maxsize=1)",
+                "def main():",
+                "    print(next_batch())",
+                "",
+                "def next_batch():",
+                "    return next(batches)",
+                "",
+                "batches = iter([10, 20])",
+            ]
+        )
+        cleaned_code = remove_function(code, "main")
+        expected_code = S(
+            [
+                "from functools import lru_cache",
+                "",
+                "def next_batch():",
+                "    return next(batches)",
+                "",
+                "batches = iter([10, 20])",
+            ]
+        )
+        self.assertEqual(cleaned_code, expected_code)
+        tree = ast.parse(cleaned_code)
+        next_batch = next(
+            n
+            for n in tree.body
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "next_batch"
+        )
+        self.assertEqual(len(next_batch.decorator_list), 0)
 
 
 class TestRemoveMainBlock(unittest.TestCase):
