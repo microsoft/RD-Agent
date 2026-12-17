@@ -178,13 +178,25 @@ def is_function_called(source_code: str, func_name: str) -> bool:
 def remove_function(source_code: str, function_name: str) -> str:
     """
     Remove a function definition from the source code.
+
+    Decorators are removed together with the function they belong to: in the
+    AST a decorator lives in ``node.decorator_list`` and is not part of the
+    ``node.lineno``..``node.end_lineno`` body span. Removing only the body left
+    dangling decorators behind, which either produced invalid syntax (when a
+    ``if __name__ == "__main__"`` block followed) or silently attached the
+    decorator to the next function (#1561).
     """
     tree = ast.parse(source_code)
     lines = source_code.splitlines()
 
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name == function_name:
-            start_lineno = node.lineno - 1
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function_name:
+            # Start at the earliest decorator, if any, so it is removed along
+            # with the definition. Mirrors
+            # extract_top_level_functions_with_decorators_and_comments.
+            start_lineno = min(
+                [node.lineno] + [d.lineno for d in node.decorator_list]
+            ) - 1
             end_lineno = node.end_lineno
             return "\n".join(lines[:start_lineno] + lines[end_lineno:])
 
