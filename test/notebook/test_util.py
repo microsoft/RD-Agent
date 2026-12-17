@@ -1917,6 +1917,50 @@ def S(s_arr):
     return "\n".join(s_arr)
 
 
+class TestSplitCodeAndOutputIntoSectionsDefinitionOrder(unittest.TestCase):
+    """Running the generated sections in order must not use a function before its definition."""
+
+    def _replay(self, code: str, stdout: str) -> list:
+        sections = split_code_and_output_into_sections(code=code, stdout=stdout)
+        namespace = {"print": lambda *args, **kwargs: None}
+        for section in sections:
+            if section["code"]:
+                exec(section["code"], namespace)
+        return sections
+
+    def _script(self, wrapper: str, prelude: str, first_call: str) -> str:
+        return (
+            "def helper():\n    return 42\n\n"
+            + wrapper
+            + "def main():\n"
+            + prelude
+            + '    print("Section: First")\n'
+            + f"    print({first_call})\n"
+            + '    print("Section: Second")\n'
+            + "    print(helper())\n\n"
+            + 'if __name__ == "__main__":\n    main()\n'
+        )
+
+    stdout = "Section: First\n42\nSection: Second\n42\n"
+
+    def test_direct_call_in_section(self):
+        sections = self._replay(self._script("", "", "helper()"), self.stdout)
+        # the definition is still moved to the first section that calls it
+        self.assertNotIn("def helper", sections[0]["code"])
+        self.assertIn("def helper", sections[1]["code"])
+
+    def test_call_before_first_section(self):
+        self._replay(self._script("", "    print(helper())\n", "helper()"), "42\n" + self.stdout)
+
+    def test_called_by_other_function(self):
+        wrapper = "def worker():\n    return helper()\n\n"
+        self._replay(self._script(wrapper, "", "worker()"), self.stdout)
+
+    def test_used_in_default_argument(self):
+        wrapper = "def worker(value=helper()):\n    return value\n\n"
+        self._replay(self._script(wrapper, "", "worker()"), self.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
     # pytest test/notebook/test_util.py

@@ -175,6 +175,18 @@ def is_function_called(source_code: str, func_name: str) -> bool:
     return False
 
 
+def is_name_referenced(source_code: str, name: str) -> bool:
+    """
+    Returns True if `name` is referenced anywhere in `source_code`.
+    Returns True if the code cannot be parsed, so callers stay conservative.
+    """
+    try:
+        tree = ast.parse(source_code)
+    except SyntaxError:
+        return True
+    return any(isinstance(node, ast.Name) and node.id == name for node in ast.walk(tree))
+
+
 def remove_function(source_code: str, function_name: str) -> str:
     """
     Remove a function definition from the source code.
@@ -336,15 +348,47 @@ def split_code_and_output_into_sections(code: str, stdout: str) -> list[CodeSect
             cleaned_code = cleaned_code.strip()
         result_sections.append(CodeSection(name=name, code=cleaned_code, comments=comments, output=output_section))
 
-    # Small optimization: move function definitions to the sections where they are first called
-    # TODO: this doesn't handle nested function references, e.g., fn A calls fn B which calls fn C
-    # currently will not move C to the section where A is called
+    # Small optimization: move function definitions to the sections where they are first used.
+    # A definition must still run before every use, so a function referenced by code that runs in
+    # the first cell (code before the first section, or other top-level code) stays there, and a
+    # function referenced by another function is moved no later than that function.
+    other_top_level_code = top_level_code
+    for _, segment in functions:
+        other_top_level_code = other_top_level_code.replace(segment, "")
+
+    unplaced = len(result_sections)
+    targets: dict[str, int] = {}
+    for name, _ in functions:
+        if is_name_referenced(other_top_level_code, name) or (
+            main_fn_top_level_section and is_name_referenced(main_fn_top_level_section, name)
+        ):
+            targets[name] = -1
+            continue
+        targets[name] = next(
+            (
+                i
+                for i, section in enumerate(result_sections)
+                if section["code"] and is_function_called(section["code"], name)
+            ),
+            unplaced,
+        )
+
+    changed = True
+    while changed:
+        changed = False
+        for user, segment in functions:
+            for name, _ in functions:
+                if targets[user] < targets[name] and is_name_referenced(segment, name):
+                    targets[name] = targets[user]
+                    changed = True
+
+    for i, section in enumerate(result_sections):
+        segments = [segment.strip() for name, segment in functions if targets[name] == i]
+        if segments:
+            section["code"] = "\n\n".join(segments) + "\n\n" + section["code"].lstrip()
     for name, segment in functions:
-        for section in result_sections:
-            if section["code"] and is_function_called(section["code"], name):
-                section["code"] = segment.strip() + "\n\n" + section["code"].lstrip()
-                top_level_code = top_level_code.replace(segment, "")
-                break
+        if 0 <= targets[name] < unplaced:
+            top_level_code = top_level_code.replace(segment, "")
 
     # Inject the top-level code at the beginning of the sections
     top_level_code = (
