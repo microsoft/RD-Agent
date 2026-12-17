@@ -59,7 +59,9 @@ class EnsembleCoSTEEREvaluator(CoSTEEREvaluator):
             .from_string(test_code)
             .render(
                 model_names=[
-                    fn[:-3] for fn in implementation.file_dict.keys() if fn.startswith("model_") and "test" not in fn
+                    fn[:-3]
+                    for fn in implementation.file_dict.keys()
+                    if re.match(r"^model_(?!test)\w+\.py$", fn)
                 ],
                 metric_name=metric_name,
             )
