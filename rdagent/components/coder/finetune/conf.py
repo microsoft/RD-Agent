@@ -165,10 +165,14 @@ def _get_standard_ft_volumes() -> dict:
     return volumes
 
 
+_UNSET = object()
+
+
 def get_ft_env(
     extra_volumes: dict = {},
     operation: str = "full_training",
     enable_cache: bool | None = None,
+    running_timeout_period: int | None | object = _UNSET,
 ) -> Env:
     """LLM finetune dedicated environment construction function.
 
@@ -187,6 +191,8 @@ def get_ft_env(
             - "micro_batch": Micro-batch test (micro_batch_timeout)
             - "full_training": Full training (full_timeout)
         enable_cache: Whether to enable caching (None means use config value)
+        running_timeout_period: Explicit timeout in seconds, or None for no
+            time limit. When not passed, the timeout for the operation is used.
 
     Returns:
         Configured environment ready for use
@@ -201,7 +207,8 @@ def get_ft_env(
         "micro_batch": FT_RD_SETTING.micro_batch_timeout,
         "full_training": FT_RD_SETTING.full_timeout,
     }
-    running_timeout_period = timeout_map.get(operation, FT_RD_SETTING.full_timeout)
+    if running_timeout_period is _UNSET:
+        running_timeout_period = timeout_map.get(operation, FT_RD_SETTING.full_timeout)
 
     # Use config value if enable_cache is not explicitly provided
     if enable_cache is None:
