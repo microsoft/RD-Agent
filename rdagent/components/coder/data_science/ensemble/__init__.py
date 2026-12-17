@@ -11,6 +11,7 @@ File structure
     - Each coder could be tested.
 """
 
+import re
 from pathlib import Path
 
 from jinja2 import Environment, StrictUndefined
@@ -92,7 +93,9 @@ class EnsembleMultiProcessEvolvingStrategy(MultiProcessEvolvingStrategy):
                 .from_string((DIRNAME / "eval_tests" / "ensemble_test.txt").read_text())
                 .render(
                     model_names=[
-                        fn[:-3] for fn in workspace.file_dict.keys() if fn.startswith("model_") and "test" not in fn
+                        fn[:-3]
+                        for fn in workspace.file_dict.keys()
+                        if re.match(r"^model_(?!test)\w+\.py$", fn)
                     ],
                     metric_name=self.scen.metric_name,
                 )
