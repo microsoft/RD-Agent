@@ -297,6 +297,198 @@ def extract_top_level_functions_with_decorators_and_comments(
     return functions
 
 
+def _ast_references_name(node: ast.AST, func_name: str) -> bool:
+    """Return True if an AST node loads `func_name` or calls an attribute named `func_name`."""
+    for child in ast.walk(node):
+        if isinstance(child, ast.Name) and child.id == func_name and isinstance(child.ctx, ast.Load):
+            return True
+        if isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute) and child.func.attr == func_name:
+            return True
+    return False
+
+
+def _source_references_name(source_code: str, func_name: str) -> bool:
+    """Return True if `source_code` references `func_name`."""
+    if not source_code or not source_code.strip():
+        return False
+    return _ast_references_name(ast.parse(source_code), func_name)
+
+
+def _function_def_time_references(
+    func_node: ast.FunctionDef | ast.AsyncFunctionDef,
+    candidate_names: set[str],
+) -> set[str]:
+    """Return subset of `candidate_names` evaluated when `func_node` is defined."""
+    def_time_nodes: list[ast.AST] = [
+        *func_node.decorator_list,
+        *func_node.args.defaults,
+        *(d for d in func_node.args.kw_defaults if d is not None),
+        *getattr(func_node, "type_params", []),
+    ]
+    if func_node.returns is not None:
+        def_time_nodes.append(func_node.returns)
+    def_time_nodes.extend(
+        arg.annotation
+        for arg in (
+            *func_node.args.posonlyargs,
+            *func_node.args.args,
+            func_node.args.vararg,
+            *func_node.args.kwonlyargs,
+            func_node.args.kwarg,
+        )
+        if arg is not None and arg.annotation is not None
+    )
+
+    return {name for name in candidate_names if any(_ast_references_name(subnode, name) for subnode in def_time_nodes)}
+
+
+def _order_section_functions(
+    items: list[tuple[int, str, str]],
+    func_nodes_by_name: dict[str, ast.FunctionDef | ast.AsyncFunctionDef],
+) -> list[tuple[int, str, str]]:
+    """Order functions within a section so definition-time dependencies precede dependents.
+
+    Preserves the legacy reversed source order when no definition-time constraints apply.
+    """
+    section_names = {name for _, name, _ in items}
+    in_degree: dict[str, int] = {}
+    dependents: dict[str, list[str]] = {name: [] for _, name, _ in items}
+    item_by_name = {item[1]: item for item in items}
+
+    for _, name, _ in items:
+        def_deps = _function_def_time_references(func_nodes_by_name[name], section_names - {name})
+        in_degree[name] = len(def_deps)
+        for dep in def_deps:
+            dependents[dep].append(name)
+
+    ready = [item for item in items if in_degree[item[1]] == 0]
+    ordered: list[tuple[int, str, str]] = []
+    emitted: set[str] = set()
+
+    while ready:
+        # Prefer largest original index to match legacy prepend order when unconstrained.
+        ready.sort(key=lambda item: item[0])
+        chosen = ready.pop()
+        ordered.append(chosen)
+        emitted.add(chosen[1])
+        for dependent_name in dependents[chosen[1]]:
+            in_degree[dependent_name] -= 1
+            if in_degree[dependent_name] == 0:
+                ready.append(item_by_name[dependent_name])
+
+    if len(ordered) < len(items):
+        ordered.extend(item for item in items if item[1] not in emitted)
+
+    return ordered
+
+
+def _collect_top_level_function_nodes(
+    top_level_code: str,
+) -> tuple[dict[str, ast.FunctionDef | ast.AsyncFunctionDef], set[str], list[ast.AST]]:
+    """Partition top-level AST nodes into unique function nodes, duplicate names, and non-function nodes."""
+    top_tree = ast.parse(top_level_code) if top_level_code.strip() else ast.Module(body=[], type_ignores=[])
+    func_nodes_by_name: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+    duplicate_func_names: set[str] = set()
+    for node in top_tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name != "main":
+            if node.name in func_nodes_by_name:
+                duplicate_func_names.add(node.name)
+            else:
+                func_nodes_by_name[node.name] = node
+    return func_nodes_by_name, duplicate_func_names, list(top_tree.body)
+
+
+def _compute_earliest_sections(
+    movable_names: set[str],
+    non_movable_top_nodes: list[ast.AST],
+    main_fn_top_level_section: str | None,
+    result_sections: list[CodeSection],
+    func_nodes_by_name: dict[str, ast.FunctionDef | ast.AsyncFunctionDef],
+) -> dict[str, int]:
+    """Return earliest required cell index (-1 for top_level_code, >=0 for result_sections) per function."""
+    earliest: dict[str, int] = {}
+    prelude = main_fn_top_level_section if isinstance(main_fn_top_level_section, str) else None
+    for name in movable_names:
+        used_in_preamble = any(_ast_references_name(n, name) for n in non_movable_top_nodes) or bool(
+            prelude and _source_references_name(prelude, name),
+        )
+        if used_in_preamble:
+            earliest[name] = -1
+            continue
+
+        earliest[name] = next(
+            (
+                idx
+                for idx, section in enumerate(result_sections)
+                if section["code"] and _source_references_name(section["code"], name)
+            ),
+            -1,
+        )
+
+    deps = {
+        caller: {
+            callee
+            for callee in movable_names
+            if callee != caller and _ast_references_name(func_nodes_by_name[caller], callee)
+        }
+        for caller in movable_names
+    }
+    changed = True
+    while changed:
+        changed = False
+        for caller, callees in deps.items():
+            caller_pos = earliest[caller]
+            for callee in callees:
+                if caller_pos < earliest[callee]:
+                    earliest[callee] = caller_pos
+                    changed = True
+
+    return earliest
+
+
+def _relocate_functions_into_sections(
+    top_level_code: str,
+    functions: list[tuple[str, str]],
+    main_fn_top_level_section: str | None,
+    result_sections: list[CodeSection],
+) -> str:
+    """Move top-level helper functions into the earliest section where they are needed."""
+    if not functions:
+        return top_level_code
+
+    func_nodes_by_name, duplicate_func_names, top_body = _collect_top_level_function_nodes(top_level_code)
+    movable_names = {name for name, _ in functions if name not in duplicate_func_names}
+    non_movable_top_nodes = [
+        node
+        for node in top_body
+        if not (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in movable_names)
+    ]
+
+    earliest = _compute_earliest_sections(
+        movable_names,
+        non_movable_top_nodes,
+        main_fn_top_level_section,
+        result_sections,
+        func_nodes_by_name,
+    )
+
+    functions_by_section: dict[int, list[tuple[int, str, str]]] = {}
+    for orig_idx, (name, segment) in enumerate(functions):
+        if name in movable_names and earliest[name] >= 0:
+            functions_by_section.setdefault(earliest[name], []).append((orig_idx, name, segment))
+
+    for section_idx, items in functions_by_section.items():
+        ordered_items = _order_section_functions(items, func_nodes_by_name)
+        prefix = "\n\n".join(segment.strip() for _, _, segment in ordered_items)
+        section = result_sections[section_idx]
+        if section["code"] is not None:
+            section["code"] = prefix + "\n\n" + section["code"].lstrip()
+            for _, _, segment in ordered_items:
+                top_level_code = top_level_code.replace(segment, "", 1)
+
+    return top_level_code
+
+
 def split_code_and_output_into_sections(code: str, stdout: str) -> list[CodeSection]:
     """
     Converts a Python script and its output into a list of CodeSections.
@@ -336,22 +528,16 @@ def split_code_and_output_into_sections(code: str, stdout: str) -> list[CodeSect
             cleaned_code = cleaned_code.strip()
         result_sections.append(CodeSection(name=name, code=cleaned_code, comments=comments, output=output_section))
 
-    # Small optimization: move function definitions to the sections where they are first called
-    # TODO: this doesn't handle nested function references, e.g., fn A calls fn B which calls fn C
-    # currently will not move C to the section where A is called
-    for name, segment in functions:
-        for section in result_sections:
-            if section["code"] and is_function_called(section["code"], name):
-                section["code"] = segment.strip() + "\n\n" + section["code"].lstrip()
-                top_level_code = top_level_code.replace(segment, "")
-                break
+    prelude = main_fn_top_level_section if isinstance(main_fn_top_level_section, str) else None
+    top_level_code = _relocate_functions_into_sections(
+        top_level_code,
+        functions,
+        prelude,
+        result_sections,
+    )
 
     # Inject the top-level code at the beginning of the sections
-    top_level_code = (
-        top_level_code.rstrip() + "\n\n" + main_fn_top_level_section.lstrip()
-        if main_fn_top_level_section
-        else top_level_code
-    )
+    top_level_code = top_level_code.rstrip() + "\n\n" + prelude.lstrip() if prelude else top_level_code
     result_sections.insert(
         0,
         CodeSection(

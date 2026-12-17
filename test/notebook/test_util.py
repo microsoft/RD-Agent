@@ -1,6 +1,8 @@
 import os
 import unittest
 
+import pytest
+
 from rdagent.components.coder.data_science.share.util import (
     extract_comment_under_first_print,
     extract_first_section_name_from_code,
@@ -1915,6 +1917,133 @@ print(f"Saved cross-validation scores to scores.csv")""",
 
 def S(s_arr):
     return "\n".join(s_arr)
+
+
+@pytest.mark.offline
+class TestSplitCodeFunctionOrdering(unittest.TestCase):
+    def _replay_sections(self, code: str, stdout: str) -> tuple[list[dict], str]:
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        sections = split_code_and_output_into_sections(code=code, stdout=stdout)
+        ns = {"__name__": "__main__"}
+        out = StringIO()
+        with redirect_stdout(out):
+            for section in sections:
+                if section["code"]:
+                    exec(section["code"], ns)
+        return sections, out.getvalue()
+
+    def test_helper_called_in_main_prelude_stays_before_first_section(self):
+        code = S(
+            [
+                "def helper():",
+                "    return 42",
+                "",
+                "def main():",
+                "    print(helper())",
+                '    print("Section: First")',
+                "    print(helper())",
+                '    print("Section: Second")',
+                "    print(helper())",
+                "",
+                'if __name__ == "__main__":',
+                "    main()",
+            ]
+        )
+        stdout = "42\nSection: First\n42\nSection: Second\n42\n"
+        sections, replayed = self._replay_sections(code, stdout)
+        self.assertEqual(replayed, stdout)
+        self.assertIn("def helper():", sections[0]["code"])
+        self.assertNotIn("def helper():", sections[1]["code"])
+
+    def test_indirect_helper_dependency_moves_to_earliest_caller_section(self):
+        code = S(
+            [
+                "def helper():",
+                "    return 42",
+                "",
+                "def worker():",
+                "    return helper()",
+                "",
+                "def main():",
+                '    print("Section: First")',
+                "    print(worker())",
+                '    print("Section: Second")',
+                "    print(helper())",
+                "",
+                'if __name__ == "__main__":',
+                "    main()",
+            ]
+        )
+        stdout = "Section: First\n42\nSection: Second\n42\n"
+        sections, replayed = self._replay_sections(code, stdout)
+        self.assertEqual(replayed, stdout)
+        self.assertIn("def helper():", sections[1]["code"])
+        self.assertIn("def worker():", sections[1]["code"])
+        self.assertNotIn("def helper():", sections[2]["code"])
+
+    def test_default_arg_helper_precedes_dependent_function(self):
+        code = S(
+            [
+                "def helper():",
+                "    return 42",
+                "",
+                "def worker(value=helper()):",
+                "    return value",
+                "",
+                "def main():",
+                '    print("Section: First")',
+                "    print(worker())",
+                '    print("Section: Second")',
+                "    print(helper())",
+                "",
+                'if __name__ == "__main__":',
+                "    main()",
+            ]
+        )
+        stdout = "Section: First\n42\nSection: Second\n42\n"
+        sections, replayed = self._replay_sections(code, stdout)
+        self.assertEqual(replayed, stdout)
+        first_code = sections[1]["code"]
+        self.assertLess(first_code.index("def helper():"), first_code.index("def worker(value=helper()):"))
+
+    def test_decorator_and_top_level_and_callback_references(self):
+        code = S(
+            [
+                "def dec(fn):",
+                "    return fn",
+                "",
+                "def top_helper():",
+                "    return 10",
+                "",
+                "CONST = top_helper()",
+                "",
+                "def cb(x):",
+                "    return x + 1",
+                "",
+                "def apply_fn(fn, x):",
+                "    return fn(x)",
+                "",
+                "@dec",
+                "def run_val():",
+                "    return apply_fn(cb, CONST)",
+                "",
+                "def main():",
+                '    print("Section: First")',
+                "    print(run_val())",
+                '    print("Section: Second")',
+                "    print(top_helper())",
+                "    print(dec(lambda: 5)())",
+                "    print(cb(0))",
+                "",
+                'if __name__ == "__main__":',
+                "    main()",
+            ]
+        )
+        stdout = "Section: First\n11\nSection: Second\n10\n5\n1\n"
+        _, replayed = self._replay_sections(code, stdout)
+        self.assertEqual(replayed, stdout)
 
 
 if __name__ == "__main__":

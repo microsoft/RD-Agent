@@ -1,6 +1,11 @@
 import json
 import os
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+
+import nbformat
+import pytest
 
 from rdagent.components.coder.data_science.share.notebook import NotebookConverter
 
@@ -179,6 +184,53 @@ load_data()""",
                 normalize_nb_json_for_comparison(expected_notebook),
                 "Converted notebook should match expected output",
             )
+
+
+@pytest.mark.offline
+class TestNotebookConverterReplayOrder(unittest.TestCase):
+    def setUp(self):
+        self.converter = NotebookConverter()
+
+    def _assert_notebook_replays(self, script: str):
+        out = StringIO()
+        with redirect_stdout(out):
+            exec(script, {"__name__": "__main__"})
+        expected = out.getvalue()
+
+        self.assertIsNone(self.converter.validate_code_format(script))
+        notebook_json = self.converter.convert(task=None, code=script, stdout=expected)
+        cells = [c for c in nbformat.reads(notebook_json, as_version=4).cells if c.cell_type == "code"]
+
+        ns = {"__name__": "__main__"}
+        replayed = StringIO()
+        with redirect_stdout(replayed):
+            for cell in cells:
+                exec(cell.source, ns)
+        self.assertEqual(replayed.getvalue(), expected)
+
+    def test_helper_definition_order_preserved_across_cases(self):
+        for case in ("direct", "prelude", "indirect", "default"):
+            with self.subTest(case=case):
+                helper = "def helper():\n    return 42\n\n"
+                wrapper = {
+                    "indirect": "def worker():\n    return helper()\n\n",
+                    "default": "def worker(value=helper()):\n    return value\n\n",
+                }.get(case, "")
+                prelude = "    print(helper())\n" if case == "prelude" else ""
+                first = "worker()" if wrapper else "helper()"
+                script = (
+                    helper
+                    + wrapper
+                    + "def main():\n"
+                    + prelude
+                    + '    print("Section: First")\n'
+                    + f"    print({first})\n"
+                    + '    print("Section: Second")\n'
+                    + "    print(helper())\n\n"
+                    + 'if __name__ == "__main__":\n'
+                    + "    main()\n"
+                )
+                self._assert_notebook_replays(script)
 
 
 if __name__ == "__main__":
