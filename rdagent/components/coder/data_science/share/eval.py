@@ -103,7 +103,7 @@ class ModelDumpEvaluator(CoSTEEREvaluator):
                 match = path_regex.search(line)
                 if match:
                     full_path = Path(match.group(1)).resolve()
-                    if str(full_path).startswith(abs_input_path):
+                    if full_path.is_relative_to(abs_input_path):
                         opened_files.add(Path(data_source_path).resolve() / full_path.relative_to(abs_input_path))
 
             from rdagent.scenarios.data_science.scen.utils import FileTreeGenerator
