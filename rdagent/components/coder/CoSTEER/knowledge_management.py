@@ -508,7 +508,7 @@ class CoSTEERRAGStrategyV2(CoSTEERRAGStrategy):
             else:
                 error_contents = ["Undefined Error"]
         elif feedback_type == "value":  # value check error
-            value_check_types = r"The source dataframe and the ground truth dataframe have different rows count.|The source dataframe and the ground truth dataframe have different index.|Some values differ by more than the tolerance of 1e-6.|No sufficient correlation found when shifting up|Something wrong happens when naming the multi indices of the dataframe."
+            value_check_types = r"The source dataframe and the ground truth dataframe have different rows count.|The source dataframe and the ground truth dataframe have different index.|Some values differ by at least the tolerance of 1e-6.|No sufficient correlation found when shifting up|Something wrong happens when naming the multi indices of the dataframe."
             error_contents = re.findall(value_check_types, single_feedback)
         else:
             error_contents = ["Undefined Error"]

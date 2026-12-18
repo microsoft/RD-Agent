@@ -340,7 +340,7 @@ class FactorEqualValueRatioEvaluator(FactorEvaluator):
             )
         else:
             return (
-                "Some values differ by more than the tolerance of 1e-6. Check for rounding errors or differences in the calculation methods.",
+                "Some values differ by at least the tolerance of 1e-6. Check for rounding errors or differences in the calculation methods.",
                 acc_rate,
             )
 
