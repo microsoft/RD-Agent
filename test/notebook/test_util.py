@@ -80,6 +80,46 @@ class TestExtractFunctionBody(unittest.TestCase):
         expected = None
         self.assertEqual(extracted, expected)
 
+    def test_multiline_string_continuation_keeps_its_content(self) -> None:
+        code = S(
+            [
+                "def main():",
+                "    print('Section: Demo')",
+                '    value = """amount,label',
+                '12345,A"""',
+                "    print(value)",
+            ]
+        )
+        extracted = extract_function_body(code, "main")
+        expected = S(
+            [
+                "print('Section: Demo')",
+                'value = """amount,label',
+                '12345,A"""',
+                "print(value)",
+            ]
+        )
+        self.assertEqual(extracted, expected)
+
+    def test_multiline_string_continuation_keeps_leading_spaces(self) -> None:
+        code = S(
+            [
+                "def main():",
+                "    text = '''",
+                "    indented",
+                "'''",
+            ]
+        )
+        extracted = extract_function_body(code, "main")
+        expected = S(
+            [
+                "text = '''",
+                "    indented",
+                "'''",
+            ]
+        )
+        self.assertEqual(extracted, expected)
+
     def test_missing_func(self):
         code = S(
             [
