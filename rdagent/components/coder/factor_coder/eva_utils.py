@@ -96,7 +96,7 @@ class FactorCodeEvaluator(FactorEvaluator):
                 code=code,
                 execution_feedback=execution_feedback_to_render,
                 value_feedback=value_feedback,
-                gt_code=gt_implementation.code if gt_implementation else None,
+                gt_code=gt_implementation.all_codes if gt_implementation else None,
             )
             if (
                 APIBackend().build_messages_and_calculate_token(
@@ -115,6 +115,12 @@ class FactorCodeEvaluator(FactorEvaluator):
         )
 
         return critic_response, None
+
+
+NO_COLUMN_FEEDBACK = (
+    "The source dataframe has no columns. A factor column is required. Please check the implementation, "
+    "for example a column selection that matches no column."
+)
 
 
 class FactorInfEvaluator(FactorEvaluator):
@@ -153,6 +159,8 @@ class FactorSingleColumnEvaluator(FactorEvaluator):
             )
         if len(gen_df.columns) == 1:
             return "The source dataframe has only one column which is correct.", True
+        elif len(gen_df.columns) == 0:
+            return NO_COLUMN_FEEDBACK, False
         else:
             return (
                 "The source dataframe has more than one column. Please check the implementation. We only evaluate the first column.",
@@ -361,6 +369,11 @@ class FactorCorrelationEvaluator(FactorEvaluator):
                 "The source dataframe is None. Please check the implementation.",
                 False,
             )
+        if len(gen_df.columns) == 0:
+            return (
+                f"{NO_COLUMN_FEEDBACK} Skip the evaluation of the correlation.",
+                False if self.hard_check else None,
+            )
         concat_df = pd.concat([gen_df, gt_df], axis=1)
         concat_df.columns = ["source", "gt"]
         ic = concat_df.groupby("datetime").apply(lambda df: df["source"].corr(df["gt"])).dropna().mean()
@@ -404,13 +417,17 @@ class FactorValueEvaluator(FactorEvaluator):
         high_correlation_result = False
         row_result = None
 
+        _, gen_df = self._get_df(None, implementation)
+        if gen_df is not None and len(gen_df.columns) == 0:
+            # Without a factor column there is nothing to compare, and the correlation check would fail.
+            return f"{NO_COLUMN_FEEDBACK} Consider this implementation as a failure.", False
+
         # Check if both dataframe has only one columns Mute this since factor task might generate more than one columns now
         if version == 1:
             feedback_str, _ = FactorSingleColumnEvaluator(self.scen).evaluate(implementation, gt_implementation)
             conclusions.append(feedback_str)
         elif version == 2:
             input_shape = self.scen.input_shape
-            _, gen_df = self._get_df(gt_implementation, implementation)
             if gen_df.shape[-1] > input_shape[-1]:
                 conclusions.append(
                     "Output dataframe has more columns than input feature which is not acceptable in feature processing tasks. Please check the implementation to avoid generating too many columns. Consider this implementation as a failure."
