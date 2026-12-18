@@ -39,9 +39,9 @@ class TestCase:
 
 
 class TestCases:
-    def __init__(self, test_case_l: list[TestCase] = []):
+    def __init__(self, test_case_l: list[TestCase] | None = None):
         # self.test_case_l = [TestCase(task, gt) for task, gt in zip(target_task, ground_truth)]
-        self.test_case_l = test_case_l
+        self.test_case_l = [] if test_case_l is None else test_case_l
 
     def __getitem__(self, item):
         return self.test_case_l[item]
