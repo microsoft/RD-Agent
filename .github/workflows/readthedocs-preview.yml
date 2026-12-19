@@ -5,9 +5,26 @@ jobs:
   documentation-links:
     runs-on: ubuntu-latest
     steps:
-      - uses: readthedocs/actions/preview@b8bba1484329bda1a3abe986df7ebc80a8950333 # v1.5
+      # The v1.5 composite action uses mutable tags internally. Run the same
+      # preview script with pinned actions and never check out the PR branch.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          project-slug: RDAgent
+          repository: readthedocs/actions
+          ref: b8bba1484329bda1a3abe986df7ebc80a8950333 # v1.5
+          persist-credentials: false
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const preview = require("./preview/scripts/edit-description.js");
+            const inputs = {
+              "project-slug": "RDAgent",
+              "project-language": "en",
+              "platform": "community",
+              "single-version": "false",
+              "single-language": "false",
+              "message-template": "----\n📚 Documentation preview 📚: {docs-pr-index-url}\n",
+            };
+            await preview({inputs, github, context});
 name: Read the Docs Pull Request Preview
 on:
   pull_request_target:
