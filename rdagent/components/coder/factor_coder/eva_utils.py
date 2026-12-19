@@ -64,6 +64,22 @@ class FactorEvaluator:
         return self.__class__.__name__
 
 
+def _render_feedback_prompt(template: T, system_prompt: str, execution_feedback: str, **context: object) -> str:
+    """Check the initial prompt and the result of each of up to ten reductions."""
+    backend = APIBackend()
+    max_reductions = 10
+    for reduction in range(max_reductions + 1):
+        user_prompt = template.r(execution_feedback=execution_feedback, **context)
+        tokens = backend.build_messages_and_calculate_token(user_prompt=user_prompt, system_prompt=system_prompt)
+        if tokens <= backend.chat_token_limit:
+            return user_prompt
+        if reduction == max_reductions or len(execution_feedback) <= 1:
+            break
+        execution_feedback = execution_feedback[len(execution_feedback) // 2 :]
+    message = "Factor evaluation prompt exceeds the token limit after reducing execution feedback."
+    raise ValueError(message)
+
+
 class FactorCodeEvaluator(FactorEvaluator):
     def evaluate(
         self,
@@ -89,25 +105,15 @@ class FactorCodeEvaluator(FactorEvaluator):
             )
         )
 
-        execution_feedback_to_render = execution_feedback
-        for _ in range(10):  # 10 times to split the content is enough
-            user_prompt = T(".prompts:evaluator_code_feedback_v1_user").r(
-                factor_information=factor_information,
-                code=code,
-                execution_feedback=execution_feedback_to_render,
-                value_feedback=value_feedback,
-                gt_code=gt_implementation.code if gt_implementation else None,
-            )
-            if (
-                APIBackend().build_messages_and_calculate_token(
-                    user_prompt=user_prompt,
-                    system_prompt=system_prompt,
-                )
-                > APIBackend().chat_token_limit
-            ):
-                execution_feedback_to_render = execution_feedback_to_render[len(execution_feedback_to_render) // 2 :]
-            else:
-                break
+        user_prompt = _render_feedback_prompt(
+            T(".prompts:evaluator_code_feedback_v1_user"),
+            system_prompt,
+            execution_feedback,
+            factor_information=factor_information,
+            code=code,
+            value_feedback=value_feedback,
+            gt_code=gt_implementation.code if gt_implementation else None,
+        )
         critic_response = APIBackend().build_messages_and_create_chat_completion(
             user_prompt=user_prompt,
             system_prompt=system_prompt,
@@ -491,30 +497,18 @@ class FactorFinalDecisionEvaluator(FactorEvaluator):
                 else "No scenario description."
             )
         )
-        execution_feedback_to_render = execution_feedback
-
-        for _ in range(10):  # 10 times to split the content is enough
-            user_prompt = T(".prompts:evaluator_final_decision_v1_user").r(
-                factor_information=target_task.get_task_information(),
-                execution_feedback=execution_feedback_to_render,
-                code_feedback=code_feedback,
-                value_feedback=(
-                    value_feedback
-                    if value_feedback is not None
-                    else "No Ground Truth Value provided, so no evaluation on value is performed."
-                ),
-            )
-            if (
-                APIBackend().build_messages_and_calculate_token(
-                    user_prompt=user_prompt,
-                    system_prompt=system_prompt,
-                )
-                > APIBackend().chat_token_limit
-            ):
-                execution_feedback_to_render = execution_feedback_to_render[len(execution_feedback_to_render) // 2 :]
-            else:
-                break
-
+        user_prompt = _render_feedback_prompt(
+            T(".prompts:evaluator_final_decision_v1_user"),
+            system_prompt,
+            execution_feedback,
+            factor_information=target_task.get_task_information(),
+            code_feedback=code_feedback,
+            value_feedback=(
+                value_feedback
+                if value_feedback is not None
+                else "No Ground Truth Value provided, so no evaluation on value is performed."
+            ),
+        )
         # TODO:  with retry_context(retry_n=3, except_list=[KeyError]):
         final_evaluation_dict = None
         attempts = 0
