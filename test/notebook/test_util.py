@@ -519,6 +519,17 @@ class TestSplitOutputSections(unittest.TestCase):
 
 
 class TestExtractSectionComments(unittest.TestCase):
+    def test_preserves_hash_prefixed_csv_rows(self) -> None:
+        data = S(['data = """order_id,amount', "#1001,10", "#1002,20", 'A,30"""'])
+        for separator in ("\n", "; "):
+            code = f"print('Section: Sales'){separator}{data}"
+            assert extract_comment_under_first_print(code) == (None, code)
+
+    def test_comment_after_multiline_print(self) -> None:
+        header = S(["print(", "    'Section: Sales'", ")"])
+        code = S([header, "", "# Load sales", "load_sales()"])
+        assert extract_comment_under_first_print(code) == ("Load sales", S([header, "", "load_sales()"]))
+
     def test_happy_path(self):
         code = S(
             [
