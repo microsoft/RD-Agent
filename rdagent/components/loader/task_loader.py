@@ -77,6 +77,7 @@ class ModelTaskLoaderJson(ModelTaskLoader):
                 model_type=model_data["model_type"],
                 architecture="",
                 hyperparameters="",
+                training_hyperparameters=model_data.get("training_hyperparameters", {}),
             )
             model_impl_task_list.append(model_impl_task)
         return model_impl_task_list

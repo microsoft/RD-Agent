@@ -397,6 +397,7 @@ class KGHypothesis2Experiment(FactorAndModelHypothesis2Experiment):
                 description=response_dict.get("description", "Description not provided"),
                 architecture=response_dict.get("architecture", "Architecture not provided"),
                 hyperparameters=response_dict.get("hyperparameters", "Hyperparameters not provided"),
+                training_hyperparameters=response_dict.get("training_hyperparameters", {}),
                 model_type=model_type,
                 version=2,
                 base_code=base_code,
