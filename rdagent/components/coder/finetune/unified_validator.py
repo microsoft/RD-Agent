@@ -226,22 +226,22 @@ class LLMConfigValidator:
             if num_epochs:
                 result["num_epochs"] = int(num_epochs.group(1).replace(",", ""))
 
-            # Extract final metrics (JSON format from trainer output)
-            final_metrics = re.search(r"\{[\"']train_runtime[\"']:[^}]+\}", stdout)
-            if final_metrics:
-                try:
-                    metrics = ast.literal_eval(final_metrics.group(0))
-                    result["final_metrics"] = {
-                        "train_loss": metrics.get("train_loss"),
-                        "train_runtime": metrics.get("train_runtime"),
-                        "train_samples_per_second": metrics.get("train_samples_per_second"),
-                    }
-                except Exception:
-                    pass
-
             # Check completion
             if "Training completed" in stdout:
                 result["completed"] = True
+
+        # The trainer prints its final metrics even when the INFO banner is suppressed.
+        final_metrics = re.search(r"\{[\"']train_runtime[\"']:[^}]+\}", stdout)
+        if final_metrics:
+            try:
+                metrics = ast.literal_eval(final_metrics.group(0))
+                result["final_metrics"] = {
+                    "train_loss": metrics.get("train_loss"),
+                    "train_runtime": metrics.get("train_runtime"),
+                    "train_samples_per_second": metrics.get("train_samples_per_second"),
+                }
+            except Exception:
+                pass
 
         # 3. Extract warnings (limit to 20)
         warnings = re.findall(r"\[WARNING[^\]]*\][^\n]+", stdout)
