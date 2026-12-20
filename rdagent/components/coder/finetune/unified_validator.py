@@ -156,7 +156,9 @@ class LLMConfigValidator:
         self._supported_params_cache = supported_params
         return supported_params
 
-    def _parse_execution_log(self, stdout: str, exit_code: int, failed_stage: str = None) -> str:
+    def _parse_execution_log(
+        self, stdout: str, exit_code: int, failed_stage: str = None, validation_error: Optional[str] = None
+    ) -> str:
         """Parse execution log and extract key information for LLM evaluation.
 
         Reduces log from ~36k tokens to ~500 tokens by extracting only:
@@ -170,11 +172,16 @@ class LLMConfigValidator:
             stdout: The execution output
             exit_code: The process exit code
             failed_stage: Which stage failed - "data_processing" or "training"
+            validation_error: Validation failure despite a successful process exit.
         """
         result = {
             "status": "success" if exit_code == 0 else "failed",
             "exit_code": exit_code,
         }
+
+        if validation_error:
+            result["status"] = "failed"
+            result["error"] = validation_error
 
         # Handle timeout (exit_code 124)
         if exit_code == 124:
@@ -289,13 +296,22 @@ class LLMConfigValidator:
         # Parse and store structured execution output (reduces ~36k tokens to ~500)
         raw_stdout = training_result.stdout if training_result.stdout else ""
         result.raw_stdout = raw_stdout  # Keep full log for UI
-        result.execution_output = self._parse_execution_log(raw_stdout, training_result.exit_code)
+        # An empty iterator can still print final loss and throughput and exit successfully.
+        validation_error = None
+        if training_result.exit_code == 0 and re.search(r"stopping training at step 0\b", raw_stdout, re.IGNORECASE):
+            validation_error = "Micro-batch training stopped at step 0 without an optimization step."
+        result.execution_output = self._parse_execution_log(
+            raw_stdout, training_result.exit_code, validation_error=validation_error
+        )
 
         # Check results
         progress_indicators = ["train_loss", "Training:", "Epoch", "loss:", "step"]
-        has_progress = any(ind.lower() in training_result.stdout.lower() for ind in progress_indicators)
+        has_progress = any(ind.lower() in raw_stdout.lower() for ind in progress_indicators)
 
-        if training_result.exit_code == 0 and has_progress:
+        if validation_error:
+            result.success = False
+            result.errors.append(validation_error)
+        elif training_result.exit_code == 0 and has_progress:
             logger.info("Micro-batch test passed")
             result.success = True
         else:
