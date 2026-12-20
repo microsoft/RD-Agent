@@ -159,7 +159,7 @@ class ModelFinalEvaluator(CoSTEEREvaluator):
         if isinstance(final_evaluation_dict["final_decision"], str) and final_evaluation_dict[
             "final_decision"
         ].lower() in ("true", "false"):
-            final_evaluation_dict["final_decision"] = bool(final_evaluation_dict["final_decision"])
+            final_evaluation_dict["final_decision"] = final_evaluation_dict["final_decision"].lower() == "true"
         return (
             final_evaluation_dict["final_feedback"],
             final_evaluation_dict["final_decision"],
