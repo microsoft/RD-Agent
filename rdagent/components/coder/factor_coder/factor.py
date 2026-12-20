@@ -26,7 +26,7 @@ class FactorTask(CoSTEERTask):
         factor_description,
         factor_formulation,
         *args,
-        variables: dict = {},
+        variables: dict | None = None,
         resource: str = None,
         factor_implementation: bool = False,
         **kwargs,
@@ -35,7 +35,7 @@ class FactorTask(CoSTEERTask):
             factor_name  # TODO: remove it in the later version. Keep it only for pickle version compatibility
         )
         self.factor_formulation = factor_formulation
-        self.variables = variables
+        self.variables = {} if variables is None else variables
         self.factor_resources = resource
         self.factor_implementation = factor_implementation
         super().__init__(name=factor_name, description=factor_description, *args, **kwargs)
