@@ -32,7 +32,7 @@ def shape_evaluator(prediction: np.ndarray, target_shape: Tuple = None) -> Tuple
 def value_evaluator(
     prediction: np.ndarray,
     target: np.ndarray,
-) -> Tuple[np.ndarray, bool]:
+) -> Tuple[str, bool]:
     if prediction is None:
         return "No output generated from the model. Skip value evaluation", False
     elif target is None:
@@ -43,10 +43,9 @@ def value_evaluator(
     else:
         # Calculate the mean absolute difference
         diff = np.mean(np.abs(target - prediction))
-        return (
-            f"The value of the output is correct. The mean absolute difference is {diff}.",
-            diff < 0.1,
-        )
+        accepted = bool(diff < 0.1)
+        status = "correct" if accepted else "incorrect"
+        return f"The value of the output is {status}. The mean absolute difference is {diff}.", accepted
 
 
 class ModelCodeEvaluator(CoSTEEREvaluator):
