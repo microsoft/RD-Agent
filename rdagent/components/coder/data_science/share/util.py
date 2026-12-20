@@ -101,27 +101,24 @@ def extract_comment_under_first_print(source_code) -> tuple[Optional[str], str]:
 
     parsed = ast.parse(source_code)
     # Find the first print statement only
-    first_print_lineno = None
+    first_print_end = None
     for node in ast.walk(parsed):
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
             if getattr(node.value.func, "id", None) == "print":
-                first_print_lineno = node.lineno
+                first_print_end = node.end_lineno
                 break
 
-    if first_print_lineno is None:
+    if first_print_end is None:
         # No print statement found, return empty comments and original code
         return None, source_code
 
-    for i in range(first_print_lineno, len(lines)):
-        stripped = lines[i].strip()
-        if stripped.startswith("#"):
-            comment_text = stripped.lstrip("# ").strip()
-            all_comments.append(comment_text)
-            lines_to_remove.add(i)
-        elif stripped == "":
+    for token in tokenize.generate_tokens(io.StringIO(source_code).readline):
+        if token.end[0] <= first_print_end or token.type == tokenize.NL:
             continue
-        elif i > first_print_lineno:
-            break  # stop after hitting actual code line
+        if token.type != tokenize.COMMENT:
+            break
+        all_comments.append(token.string.lstrip("# ").strip())
+        lines_to_remove.add(token.start[0] - 1)
 
     cleaned_lines = [line for idx, line in enumerate(lines) if idx not in lines_to_remove]
     cleaned_code = "\n".join(cleaned_lines)
