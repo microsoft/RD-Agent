@@ -2,6 +2,7 @@ import os
 import sys
 import time
 import unittest
+from unittest.mock import MagicMock, patch
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
@@ -158,3 +159,21 @@ class EnvUtils(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CondaConfBinPathTest(unittest.TestCase):
+    def test_conda_conf_falls_back_to_caller_path_without_conda(self):
+        failed_probe = MagicMock(returncode=1, stdout="")
+        with patch.dict(os.environ, {"PATH": "/venv/bin:/usr/bin"}), patch(
+            "rdagent.utils.env.subprocess.run", return_value=failed_probe
+        ):
+            conf = CondaConf(conda_env_name="missing-env")
+        self.assertEqual(conf.bin_path, "/venv/bin:/usr/bin")
+
+    def test_conda_conf_uses_conda_path_when_probe_succeeds(self):
+        ok_probe = MagicMock(returncode=0, stdout="PATH=/conda/envs/x/bin:/usr/bin\n")
+        with patch.dict(os.environ, {"PATH": "/venv/bin:/usr/bin"}), patch(
+            "rdagent.utils.env.subprocess.run", return_value=ok_probe
+        ):
+            conf = CondaConf(conda_env_name="x")
+        self.assertEqual(conf.bin_path, "/conda/envs/x/bin:/usr/bin")

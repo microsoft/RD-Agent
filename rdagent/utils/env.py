@@ -772,7 +772,16 @@ class CondaConf(LocalConf):
             text=True,
             shell=True,
         )
-        self.bin_path = conda_path_result.stdout.strip().split("=")[1] if conda_path_result.returncode == 0 else ""
+        path_lines = [
+            line for line in conda_path_result.stdout.splitlines()
+            if line.startswith("PATH=")
+        ]
+        if conda_path_result.returncode == 0 and path_lines:
+            self.bin_path = path_lines[0].split("=", 1)[1]
+        else:
+            # Without a conda env, keep the caller PATH so commands run
+            # with the plain interpreter/venv tools (see #1594).
+            self.bin_path = os.environ.get("PATH", "")
 
 
 class MLECondaConf(CondaConf):
