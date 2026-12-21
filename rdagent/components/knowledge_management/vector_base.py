@@ -10,6 +10,20 @@ from rdagent.log import rdagent_logger as logger
 from rdagent.oai.llm_utils import APIBackend
 
 
+def split_string_into_chunks(string: str, chunk_size: int, overlap: int = 0) -> list[str]:
+    """Split a string into overlapping chunks without trailing duplicates."""
+    if not 0 <= overlap < chunk_size:
+        msg = f"Expected 0 <= overlap < size, got overlap={overlap}, size={chunk_size}"
+        raise ValueError(msg)
+
+    chunks: list[str] = []
+    for start in range(0, len(string), chunk_size - overlap):
+        chunks.append(string[start : start + chunk_size])
+        if start + chunk_size >= len(string):
+            break
+    return chunks
+
+
 class KnowledgeMetaData:
     def __init__(self, content: str = "", label: str = None, embedding=None, identity=None):
         self.label = label
@@ -19,22 +33,14 @@ class KnowledgeMetaData:
         self.trunks = []
         self.trunks_embedding = []
 
-    def split_into_trunk(self, size: int = 1000, overlap: int = 0):
+    def split_into_trunk(self, size: int = 1000, overlap: int = 0) -> None:
         """
         split content into trunks and create embedding by trunk
         Returns
         -------
 
         """
-
-        def split_string_into_chunks(string: str, chunk_size: int):
-            chunks = []
-            for i in range(0, len(string), chunk_size):
-                chunk = string[i : i + chunk_size]
-                chunks.append(chunk)
-            return chunks
-
-        self.trunks = split_string_into_chunks(self.content, chunk_size=size)
+        self.trunks = split_string_into_chunks(self.content, chunk_size=size, overlap=overlap)
         self.trunks_embedding = APIBackend().create_embedding(input_content=self.trunks)
 
     def create_embedding(self):
