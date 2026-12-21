@@ -399,7 +399,7 @@ class UndirectedGraph(Graph):
         res_list = []
         for query in content:
             similar_nodes = self.semantic_search(
-                content=query,
+                node=query,
                 topk_k=topk_k,
                 similarity_threshold=similarity_threshold,
             )
