@@ -107,7 +107,9 @@ class IterEvaluator(Evaluator):
         gen = self.evaluate_iter()
         next(gen)  # Kick off the generator
         try:
-            return gen.send(eo)
+            # Direct evaluation has no evolution step between partial results.
+            while True:
+                gen.send(eo)
         except StopIteration as e:
             return e.value  # type: ignore[no-any-return]
 
