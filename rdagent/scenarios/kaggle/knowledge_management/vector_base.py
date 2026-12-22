@@ -4,7 +4,11 @@ from typing import List, Union
 
 import pandas as pd
 
-from rdagent.components.knowledge_management.vector_base import Document, PDVectorBase
+from rdagent.components.knowledge_management.vector_base import (
+    Document,
+    PDVectorBase,
+    split_string_into_chunks,
+)
 from rdagent.core.serialization import dump as secure_pickle_dump
 from rdagent.log import rdagent_logger as logger
 from rdagent.oai.llm_utils import APIBackend
@@ -64,20 +68,21 @@ class KGKnowledgeDocument(Document):
         self.entities = entities or []  # Entities in the knowledge graph
         self.relations = relations or []  # Relations in the knowledge graph
 
-    def split_into_trunk(self, size: int = 1000, overlap: int = 0):
+    def split_into_trunk(self, size: int = 1000, overlap: int = 0) -> None:
         """
-        Split content into trunks and create embeddings by trunk
+        Split content into trunks and create embeddings by trunk.
+
+        Parameters
+        ----------
+        size : int, optional
+            Maximum chunk length in characters (must be > 0).
+        overlap : int, optional
+            Number of overlapping characters between consecutive chunks
+            (must satisfy ``0 <= overlap < size``, otherwise raises ``ValueError``).
+
         #TODO let GPT do the split based on the field of knowledge(data/model/others)
         """
-
-        def split_string_into_chunks(string: str, chunk_size: int):
-            chunks = []
-            for i in range(0, len(string), chunk_size):
-                chunk = string[i : i + chunk_size]
-                chunks.append(chunk)
-            return chunks
-
-        self.trunks = split_string_into_chunks(self.content, chunk_size=size)
+        self.trunks = split_string_into_chunks(self.content, chunk_size=size, overlap=overlap)
         self.trunks_embedding = APIBackend().create_embedding(input_content=self.trunks)
 
     def from_dict(self, data: dict):
