@@ -199,6 +199,8 @@ class PDVectorBase(VectorBase):
         searched_similarities = similarities[similarities > similarity_threshold]
         if topk_k is not None:
             searched_similarities = searched_similarities.nlargest(topk_k)
+        else:
+            searched_similarities = searched_similarities.sort_values(ascending=False)
         most_similar_docs = filtered_df.loc[searched_similarities.index]
 
         docs = []
