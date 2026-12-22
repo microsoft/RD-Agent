@@ -1,13 +1,3 @@
-concurrency:
-  cancel-in-progress: true
-  group: ${{ github.workflow }}-${{ github.ref }}
-jobs:
-  documentation-links:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: readthedocs/actions/preview@b8bba1484329bda1a3abe986df7ebc80a8950333 # v1.5
-        with:
-          project-slug: RDAgent
 name: Read the Docs Pull Request Preview
 on:
   pull_request_target:
@@ -15,3 +5,33 @@ on:
       - opened
 permissions:
   pull-requests: write
+concurrency:
+  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+jobs:
+  documentation-links:
+    runs-on: ubuntu-latest
+    steps:
+      # Inline replacement for readthedocs/actions/preview, whose composite
+      # action still references actions/checkout@v3 and
+      # actions/github-script@v6 by tag. Microsoft's org policy requires
+      # every action to be pinned to a full-length commit SHA, so the
+      # composite action fails during job setup before any step runs.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: readthedocs/actions
+          ref: fa6846867b4616e65886b37ae564cb695e8dc570
+      - name: Comment on Pull Request with Read the Docs' preview links
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const inputs = {
+              "project-slug": "RDAgent",
+              "project-language": "en",
+              "message-template": "----\n📚 Documentation preview 📚: {docs-pr-index-url}\n",
+              "platform": "community",
+              "single-version": "false",
+              "single-language": "false",
+            }
+            const script = require("./preview/scripts/edit-description.js");
+            await script({inputs, github, context});
