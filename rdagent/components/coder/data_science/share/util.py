@@ -228,13 +228,18 @@ def extract_top_level_functions_with_decorators_and_comments(
     Returns list of (function_name, source_segment) for top-level functions (excluding "main"),
     including decorators and contiguous preceding comments.
     """
+    lines = code.splitlines(keepends=True)
+    return [(name, "".join(lines[start:end])) for name, start, end in _top_level_function_spans(code)]
+
+
+def _top_level_function_spans(code: str) -> List[Tuple[str, int, int]]:
+    """Return function names and zero-based, half-open line spans including comments and decorators."""
     # Parse AST to get function nodes
     tree = ast.parse(code)
     lines = code.splitlines(keepends=True)
 
     # Precompute which line numbers have comment tokens
     comment_lines: Set[int] = set()
-    lines = code.splitlines(keepends=True)  # preserve exact line content for prefix checks
 
     tokgen = tokenize.generate_tokens(io.StringIO(code).readline)  # yields (type, string, start, end, line)
     for tok_type, _, (srow, scol), _, _ in tokgen:
@@ -290,9 +295,7 @@ def extract_top_level_functions_with_decorators_and_comments(
 
             span_end = _max_lineno(node)
 
-        # Slice the original source lines
-        segment = "".join(lines[span_start - 1 : span_end])
-        functions.append((node.name, segment))
+        functions.append((node.name, span_start - 1, span_end))
 
     return functions
 
@@ -308,7 +311,7 @@ def split_code_and_output_into_sections(code: str, stdout: str) -> list[CodeSect
     top_level_code = remove_main_block(remove_function(code, "main"))
 
     main_function_body = extract_function_body(code, "main")
-    functions = extract_top_level_functions_with_decorators_and_comments(top_level_code)
+    functions = _top_level_function_spans(top_level_code)
 
     # Split the main function body into sections based on print("Section: <section name>") code
     main_fn_top_level_section, main_fn_sections, known_section_names = (
@@ -339,12 +342,17 @@ def split_code_and_output_into_sections(code: str, stdout: str) -> list[CodeSect
     # Small optimization: move function definitions to the sections where they are first called
     # TODO: this doesn't handle nested function references, e.g., fn A calls fn B which calls fn C
     # currently will not move C to the section where A is called
-    for name, segment in functions:
+    # Keep line indices stable until every helper has been placed.
+    lines = top_level_code.splitlines(keepends=True)
+    for name, start, end in functions:
         for section in result_sections:
             if section["code"] and is_function_called(section["code"], name):
+                segment = "".join(lines[start:end])
                 section["code"] = segment.strip() + "\n\n" + section["code"].lstrip()
-                top_level_code = top_level_code.replace(segment, "")
+                lines[start:end] = [""] * (end - start)
                 break
+
+    top_level_code = "".join(lines)
 
     # Inject the top-level code at the beginning of the sections
     top_level_code = (
