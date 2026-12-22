@@ -182,23 +182,24 @@ class PDVectorBase(VectorBase):
             A list of `topk_k` nodes that are semantically similar to the input node, sorted by similarity score.
             All nodes shall meet the `similarity_threshold` and `constraint_labels` criteria.
         """
-        if not self.vector_df.shape[0]:
+        filtered_df = self.vector_df
+        if constraint_labels is not None:
+            filtered_df = self.vector_df[self.vector_df["label"].isin(constraint_labels)]
+        if filtered_df.empty:
             return [], []
 
         document = Document(content=content)
         document.create_embedding()
-
-        filtered_df = self.vector_df
-        if constraint_labels is not None:
-            filtered_df = self.vector_df[self.vector_df["label"].isin(constraint_labels)]
 
         similarities = filtered_df["embedding"].apply(
             lambda x: 1 - cosine(x, document.embedding)
         )  # cosine is cosine distance, 1-similarity
 
         searched_similarities = similarities[similarities > similarity_threshold]
-        if topk_k is not None:
+        if topk_k is not None and topk_k < len(searched_similarities):
             searched_similarities = searched_similarities.nlargest(topk_k)
+        else:
+            searched_similarities = searched_similarities.sort_values(ascending=False, kind="stable")
         most_similar_docs = filtered_df.loc[searched_similarities.index]
 
         docs = []
