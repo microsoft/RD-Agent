@@ -20,6 +20,15 @@ def shrink_text(
 
     >>> shrink_text("a" * 5010, context_lines=2, line_len=10)
     'aaaaa... (5000 chars are hidden) ...aaaaa'
+
+    >>> shrink_text("first\\nmiddle\\nlast", context_lines=1)
+    '... (2 lines are hidden) ...\\nlast'
+
+    >>> shrink_text("first\\nlast", context_lines=0)
+    '... (2 lines are hidden) ...'
+
+    >>> shrink_text("abc", line_len=0)
+    '... (3 chars are hidden) ...'
     """
 
     lines = text.splitlines()
@@ -28,21 +37,17 @@ def shrink_text(
     new_lines = []
     for line in lines:
         if col_shrink and len(line) > line_len:
-            # If any line is longer than line_len, we can't shrink it
-            line = f"{line[:line_len // 2]}... ({len(line) - line_len} chars are hidden) ...{line[- line_len + line_len // 2:]}"
+            start = line_len // 2
+            hidden = len(line) - line_len
+            line = f"{line[:start]}... ({hidden} chars are hidden) ...{line[start + hidden :]}"
         new_lines.append(line)
     lines = new_lines
 
     if not row_shrink or total_lines <= context_lines:
         return "\n".join(lines)
 
-    # shrink row only when it is enabled and the total number of lines is greater than context_lines
-    # Calculate how many lines to show from start and end
-    half_lines = context_lines // 2
-    start = "\n".join(lines[:half_lines])
-    end = "\n".join(lines[-half_lines:])
-
-    # Count the number of lines we're hiding
-    hidden_lines = total_lines - half_lines * 2
-
-    return f"{start}\n... ({hidden_lines} lines are hidden) ...\n{end}"
+    # Keep the extra line at the end for odd budgets, matching column shrinking.
+    start = context_lines // 2
+    hidden = total_lines - context_lines
+    marker = f"... ({hidden} lines are hidden) ..."
+    return "\n".join([*lines[:start], marker, *lines[start + hidden :]])
