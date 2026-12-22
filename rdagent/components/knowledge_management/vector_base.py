@@ -196,7 +196,7 @@ class PDVectorBase(VectorBase):
         )  # cosine is cosine distance, 1-similarity
 
         searched_similarities = similarities[similarities > similarity_threshold]
-        if topk_k is not None:
+        if topk_k is not None and topk_k < len(searched_similarities):
             searched_similarities = searched_similarities.nlargest(topk_k)
         else:
             searched_similarities = searched_similarities.sort_values(ascending=False, kind="stable")

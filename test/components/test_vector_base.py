@@ -36,3 +36,19 @@ def test_search_limits_results_after_filtering_labels() -> None:
 
     assert [doc.content for doc in docs] == ["second"]
     assert scores == [0.8]
+
+
+def test_search_preserves_tie_order_when_limit_includes_all_matches() -> None:
+    store = PDVectorBase()
+    embeddings = [[3, 4], [1, 0], [4, 3]]
+    for i in range(60):
+        label = "wanted" if i % 5 else "other"
+        store.add(Document(str(i), label=label, embedding=embeddings[i % 3]))
+
+    with patch("rdagent.components.knowledge_management.vector_base.APIBackend") as backend:
+        backend.return_value.create_embedding.return_value = [1, 0]
+        docs, scores = store.search("query", constraint_labels=["wanted"])
+        limited, limited_scores = store.search("query", topk_k=len(docs), constraint_labels=["wanted"])
+
+    assert [doc.id for doc in limited] == [doc.id for doc in docs]
+    assert limited_scores == scores
