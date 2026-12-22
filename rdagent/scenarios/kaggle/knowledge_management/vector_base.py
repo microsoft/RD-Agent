@@ -70,7 +70,16 @@ class KGKnowledgeDocument(Document):
 
     def split_into_trunk(self, size: int = 1000, overlap: int = 0) -> None:
         """
-        Split content into trunks and create embeddings by trunk
+        Split content into trunks and create embeddings by trunk.
+
+        Parameters
+        ----------
+        size : int, optional
+            Maximum chunk length in characters (must be > 0).
+        overlap : int, optional
+            Number of overlapping characters between consecutive chunks
+            (must satisfy ``0 <= overlap < size``, otherwise raises ``ValueError``).
+
         #TODO let GPT do the split based on the field of knowledge(data/model/others)
         """
         self.trunks = split_string_into_chunks(self.content, chunk_size=size, overlap=overlap)

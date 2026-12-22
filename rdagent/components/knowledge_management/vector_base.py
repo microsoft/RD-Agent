@@ -35,7 +35,16 @@ class KnowledgeMetaData:
 
     def split_into_trunk(self, size: int = 1000, overlap: int = 0) -> None:
         """
-        split content into trunks and create embedding by trunk
+        Split content into trunks and create embedding by trunk.
+
+        Parameters
+        ----------
+        size : int, optional
+            Maximum chunk length in characters (must be > 0).
+        overlap : int, optional
+            Number of overlapping characters between consecutive chunks
+            (must satisfy ``0 <= overlap < size``, otherwise raises ``ValueError``).
+
         Returns
         -------
 
