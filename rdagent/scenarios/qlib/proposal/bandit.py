@@ -82,10 +82,11 @@ class LinearThompsonTwoArm:
         return float(np.dot(w_sample, x))
 
     def update(self, arm: str, x: np.ndarray, r: float) -> None:
-        P = self.precision[arm]
-        P += np.outer(x, x) / self.noise_var
-        self.precision[arm] = P
-        self.mean[arm] = np.linalg.solve(P, P @ self.mean[arm] + (r / self.noise_var) * x)
+        precision = self.precision[arm]
+        # Form the prior contribution before adding this observation to the precision.
+        rhs = precision @ self.mean[arm] + (r / self.noise_var) * x
+        precision += np.outer(x, x) / self.noise_var
+        self.mean[arm] = np.linalg.solve(precision, rhs)
 
     def next_arm(self, x: np.ndarray) -> str:
         scores = {arm: self.sample_reward(arm, x) for arm in ("factor", "model")}
