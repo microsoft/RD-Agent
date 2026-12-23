@@ -981,6 +981,17 @@ class TestExtractTopLevelFunctions(unittest.TestCase):
 
 
 class TestSplitCodeAndOutputIntoSections(unittest.TestCase):
+    def test_moving_helper_preserves_matching_text_in_literals(self) -> None:
+        helper = "def score():\n    return 7\n"
+        for before in (True, False):
+            with self.subTest(before=before):
+                template = f'template = """{helper}"""\n'
+                prefix = template + helper if before else helper + template
+                code = prefix + 'def main():\n    print("Section: Test")\n    print(score(), len(template))'
+                sections = split_code_and_output_into_sections(code, "Section: Test\n7 26\n")
+                self.assertEqual(sections[0]["code"].strip(), template.strip())
+                self.assertTrue(sections[1]["code"].startswith(helper))
+
     def test_happy_path(self):
         code = S(
             [
@@ -1358,27 +1369,24 @@ class TestSplitCodeAndOutputIntoSections(unittest.TestCase):
                 "name": None,
                 "comments": None,
                 "output": None,
-                "code": """import os
+                "code": """import argparse
+import os
+import random
 import sys
 import time
-import random
+
+import albumentations as A
+import cv2
 import numpy as np
 import pandas as pd
-
+import timm
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from torch.utils.data import Dataset, DataLoader
-
-import timm
-import albumentations as A
 from albumentations.pytorch import ToTensorV2
-
+from sklearn.metrics import confusion_matrix, roc_auc_score
 from sklearn.model_selection import StratifiedKFold
-from sklearn.metrics import roc_auc_score, confusion_matrix
-
-import cv2
-import argparse
+from torch.utils.data import DataLoader, Dataset
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--debug', action='store_true', help='Run in debug mode')
