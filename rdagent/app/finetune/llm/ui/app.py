@@ -23,12 +23,13 @@ from rdagent.app.finetune.llm.ui.data_loader import (
 from rdagent.app.finetune.llm.ui.ft_summary import render_job_summary
 
 DEFAULT_LOG_BASE = "log/"
+CURRENT_JOB = ". (Current)"
 
 
 def get_job_options(base_path: Path) -> list[str]:
     """
     Scan directory and return job options list.
-    - "." means standalone tasks in root directory
+    - CURRENT_JOB means standalone tasks in the root directory
     - Others are job directory names
     """
     options = []
@@ -48,7 +49,8 @@ def get_job_options(base_path: Path) -> list[str]:
         else:
             try:
                 if any((sub / "__session__").exists() for sub in d.iterdir() if sub.is_dir()):
-                    job_dirs.append(d.name)
+                    # Keep a directory literally named like the root option selectable.
+                    job_dirs.append(f"./{d.name}" if d.name == CURRENT_JOB else d.name)
             except PermissionError:
                 pass
 
@@ -58,7 +60,7 @@ def get_job_options(base_path: Path) -> list[str]:
     # Add job dirs first, then root tasks at the end
     options.extend(job_dirs)
     if has_root_tasks:
-        options.append(". (Current)")
+        options.append(CURRENT_JOB)
 
     return options
 
@@ -87,7 +89,7 @@ def main():
             job_options = get_job_options(base_path)
             if job_options:
                 selected_job = st.selectbox("Select Job", job_options, key="job_select")
-                if selected_job.startswith("."):
+                if selected_job == CURRENT_JOB:
                     job_folder = base_folder
                     is_root_job = True
                 else:
