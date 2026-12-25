@@ -1,9 +1,11 @@
 from pathlib import Path
 
 import pytest
+
 from rdagent.utils.env import EnvConf, FTDockerConf
 
 
+@pytest.mark.offline
 @pytest.mark.parametrize("filename", ["main.py", "data.csv", "config.yaml"])
 def test_workspace_content_handles_invalid_utf8(tmp_path: Path, filename: str) -> None:
     (tmp_path / filename).write_bytes("café".encode() + b"\xa4")
@@ -13,6 +15,7 @@ def test_workspace_content_handles_invalid_utf8(tmp_path: Path, filename: str) -
     assert content == [[filename, "café\ufffd"]]
 
 
+@pytest.mark.offline
 def test_finetune_workspace_includes_nested_dataset_info(tmp_path: Path) -> None:
     dataset = Path("data") / "dataset_info.json"
     (tmp_path / dataset).parent.mkdir()
