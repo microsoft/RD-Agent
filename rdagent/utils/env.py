@@ -188,7 +188,7 @@ class EnvConf(ExtendedBaseSettings):
         # data_key = sorted(data_key)
         local_path = Path(local_path)
         return [
-            [str(path.relative_to(local_path)), path.read_text()]
+            [str(path.relative_to(local_path)), path.read_text(encoding="utf-8", errors="replace")]
             for path in sorted(
                 list(local_path.rglob("*.py")) + list(local_path.rglob("*.csv")) + list(local_path.rglob("*.yaml"))
             )
@@ -1154,7 +1154,7 @@ class FTDockerConf(DockerConf):
         # Add dataset_info.json if it exists
         # NOTE: data.json is excluded because it is a generated file
         for path in local_path.rglob("dataset_info.json"):
-            content.append([str(path.relative_to(local_path)), path.read_text()])
+            content.append([str(path.relative_to(local_path)), path.read_text(encoding="utf-8", errors="replace")])
 
         # Sort again to ensure deterministic order (though super is sorted, appended one might not be)
         content.sort(key=lambda x: x[0])
