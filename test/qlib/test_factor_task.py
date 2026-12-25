@@ -16,3 +16,7 @@ def test_factor_task_explicit_variables_preserved():
     custom_vars = {"high": "High price"}
     task = FactorTask("high", "High price", "$high", variables=custom_vars)
     assert task.variables is custom_vars
+
+    empty_vars = {}
+    empty_task = FactorTask("low", "Low price", "$low", variables=empty_vars)
+    assert empty_task.variables is empty_vars
