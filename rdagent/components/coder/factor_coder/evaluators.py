@@ -17,6 +17,99 @@ from rdagent.core.experiment import Workspace
 FactorSingleFeedback = CoSTEERSingleFeedbackDeprecated
 
 
+# First line of a warning as printed by the default warnings handler, e.g.
+# ``/path/to/factor.py:12: FutureWarning: ...`` (optionally prefixed by the logging module's
+# ``WARNING:py.warnings:`` when ``logging.captureWarnings`` is enabled).
+_WARNING_HEADER_RE = re.compile(r"^(?:WARNING:py\.warnings:)?\S.*?:\d+: \w*Warning:(?: |$)")
+# Warnings whose filename is a pseudo-file such as ``<string>`` (``python -c`` or ``exec``),
+# ``<stdin>`` or ``<frozen ...>`` have no source to echo, so no source line follows them.
+_NO_SOURCE_FILENAME_RE = re.compile(r"^(?:WARNING:py\.warnings:)?<[^<>]*>:\d+: ")
+# Lines that start a new diagnostic block and therefore never belong to a preceding warning.
+_DIAGNOSTIC_BOUNDARY_PREFIXES = (
+    "Traceback (most recent call last):",
+    "During handling of the above exception",
+    "The above exception was the direct cause",
+    "Exception Group Traceback",
+    "  + Exception Group Traceback",
+)
+# ``tracemalloc`` output appended to a warning when allocation tracing is enabled.
+_TRACEMALLOC_HEADER = "Object allocated at (most recent call last):"
+_TRACEMALLOC_HINT_RE = re.compile(r"^\w*Warning: Enable tracemalloc to get the object allocation traceback$")
+_TRACEMALLOC_FRAME_RE = re.compile(r'^  File ".*", lineno \d+$')
+
+
+def _is_warning_source_line(line: str) -> bool:
+    """The default warnings handler echoes the source line indented by exactly two spaces."""
+    return line.startswith("  ") and not line.startswith("   ") and line.strip() != ""
+
+
+def _consume_warning_block(lines: list[str], start: int) -> int | None:
+    """Return the index just past the warning block starting at ``lines[start]``.
+
+    A formatted warning is the header line, optional continuation lines of a multi-line
+    message, and optionally the echoed source line (indented by two spaces). Returns
+    ``None`` when ``lines[start]`` does not start a warning diagnostic.
+    """
+    if not _WARNING_HEADER_RE.match(lines[start]):
+        return None
+    n = len(lines)
+    i = start + 1
+    if _NO_SOURCE_FILENAME_RE.match(lines[start]):
+        # No source line is echoed, so the following lines are unrelated output and must be
+        # kept. Only an attached tracemalloc traceback (handled below) can belong to it.
+        return _consume_tracemalloc_block(lines, i)
+    # Continuation lines of a multi-line warning message precede the echoed source line.
+    j = i
+    while j < n and not _is_warning_source_line(lines[j]):
+        candidate = lines[j]
+        if (
+            _WARNING_HEADER_RE.match(candidate)
+            or candidate.startswith(_DIAGNOSTIC_BOUNDARY_PREFIXES)
+            or candidate.startswith(('  File "', "    "))
+        ):
+            j = -1
+            break
+        j += 1
+    if j != -1 and j < n:
+        i = j + 1
+    elif i < n and _is_warning_source_line(lines[i]):
+        i += 1
+    return _consume_tracemalloc_block(lines, i)
+
+
+def _consume_tracemalloc_block(lines: list[str], i: int) -> int:
+    """Skip the optional ``tracemalloc`` allocation traceback that belongs to a warning."""
+    n = len(lines)
+    if i < n and lines[i] == _TRACEMALLOC_HEADER:
+        i += 1
+        while i < n and (_TRACEMALLOC_FRAME_RE.match(lines[i]) or lines[i].startswith("    ")):
+            i += 1
+    elif i < n and _TRACEMALLOC_HINT_RE.match(lines[i]):
+        i += 1
+    return i
+
+
+def remove_warning_diagnostics(execution_feedback: str) -> str:
+    """Remove ordinary Python warning diagnostics from execution feedback.
+
+    Only formatted warning records (``<file>:<lineno>: <Category>Warning: ...`` and the
+    continuation lines that belong to them) are dropped. Traceback blocks and the
+    terminating exception line are kept even when they contain the word "warning", e.g.
+    ``KeyError: 'warning_flag'`` or a ``RuntimeWarning`` promoted to an exception.
+    """
+    lines = execution_feedback.split("\n")
+    kept: list[str] = []
+    i = 0
+    while i < len(lines):
+        end = _consume_warning_block(lines, i)
+        if end is None:
+            kept.append(lines[i])
+            i += 1
+        else:
+            i = end
+    return "\n".join(kept)
+
+
 class FactorEvaluatorForCoder(CoSTEEREvaluator):
     """This class is the v1 version of evaluator for a single factor implementation.
     It calls several evaluators in share modules to evaluate the factor implementation.
@@ -65,9 +158,7 @@ class FactorEvaluatorForCoder(CoSTEEREvaluator):
             ) = implementation.execute()
 
             execution_feedback = re.sub(r"(?<=\D)(,\s+-?\d+\.\d+){50,}(?=\D)", ", ", execution_feedback)
-            factor_feedback.execution_feedback = "\n".join(
-                [line for line in execution_feedback.split("\n") if "warning" not in line.lower()]
-            )
+            factor_feedback.execution_feedback = remove_warning_diagnostics(execution_feedback)
 
             # 2. Get factor value feedback
             if gen_df is None:
