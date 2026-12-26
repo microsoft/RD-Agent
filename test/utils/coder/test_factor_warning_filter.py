@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
+
 from rdagent.components.coder.factor_coder.evaluators import remove_warning_diagnostics
 
 
@@ -123,7 +124,7 @@ class RemoveWarningDiagnosticsTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 output = run_command(
                     "import warnings, sys; warnings.warn('old API'); "
-                    f"sys.exit('Validation failed: {reason}\\n  expected 2 columns')",
+                    f"sys.exit('Validation failed: {reason}\\n  expected 2 columns')"
                 )
                 self.assertIn("<string>:1: UserWarning: old API", output)
 
