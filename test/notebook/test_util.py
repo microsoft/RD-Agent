@@ -120,6 +120,17 @@ class TestExtractFunctionBody(unittest.TestCase):
         )
         self.assertEqual(extracted, expected)
 
+    def test_unicode_line_separator_in_a_string(self) -> None:
+        # ast doesn't count U+2028 or a form feed as a line break, str.splitlines() does
+        code = 'def main():\n    text = """header\nfirst\u2028second\x0cthird\n"""\n    print(text)'
+        extracted = extract_function_body(code, "main")
+        self.assertEqual(extracted, 'text = """header\nfirst\u2028second\x0cthird\n"""\nprint(text)')
+
+    def test_carriage_return_line_endings(self) -> None:
+        for newline in ("\r\n", "\r"):
+            code = newline.join(["def main():", "    a = 1", "    print(a)"])
+            self.assertEqual(extract_function_body(code, "main"), "a = 1\nprint(a)")
+
     def test_missing_func(self):
         code = S(
             [

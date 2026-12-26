@@ -47,7 +47,8 @@ def extract_function_body(source_code: str, function_name: str) -> Optional[str]
     tree = ast.parse(source_code)
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name == function_name:
-            lines = source_code.splitlines()
+            # split like the parser does, splitlines() would also split on U+2028 or a form feed
+            lines = re.sub(r"\r\n?", "\n", source_code).split("\n")
             start = node.body[0].lineno
             end = node.body[-1].end_lineno
             body_lines = lines[start - 1 : end]
