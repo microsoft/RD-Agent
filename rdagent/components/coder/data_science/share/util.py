@@ -17,6 +17,26 @@ class CodeSection(TypedDict):
     output: Optional[str]
 
 
+def _multiline_string_continuation_lines(tree: ast.AST) -> set[int]:
+    """
+    Returns the 1-based line numbers that continue a multiline string literal.
+
+    The first line of a literal is not included: its indentation belongs to the
+    surrounding code. Every later line is part of the literal and must be kept
+    exactly as written.
+    """
+    lines: set[int] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, (str, bytes))
+            and node.end_lineno is not None
+            and node.end_lineno > node.lineno
+        ):
+            lines.update(range(node.lineno + 1, node.end_lineno + 1))
+    return lines
+
+
 def extract_function_body(source_code: str, function_name: str) -> Optional[str]:
     """
     Extracts the body of a function from the source code.
@@ -27,12 +47,17 @@ def extract_function_body(source_code: str, function_name: str) -> Optional[str]
     tree = ast.parse(source_code)
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name == function_name:
-            lines = source_code.splitlines()
+            # split like the parser does, splitlines() would also split on U+2028 or a form feed
+            lines = re.sub(r"\r\n?", "\n", source_code).split("\n")
             start = node.body[0].lineno
             end = node.body[-1].end_lineno
             body_lines = lines[start - 1 : end]
             indent_level = len(body_lines[0]) - len(body_lines[0].lstrip())
-            return "\n".join(line[indent_level:] for line in body_lines)
+            literal_lines = _multiline_string_continuation_lines(tree)
+            return "\n".join(
+                line if (start + offset) in literal_lines else line[indent_level:]
+                for offset, line in enumerate(body_lines)
+            )
     return None
 
 
