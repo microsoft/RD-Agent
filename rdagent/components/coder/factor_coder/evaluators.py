@@ -2,7 +2,6 @@ import re
 
 from rdagent.components.coder.CoSTEER.evaluators import (
     CoSTEEREvaluator,
-    CoSTEERMultiFeedback,
     CoSTEERSingleFeedbackDeprecated,
 )
 from rdagent.components.coder.factor_coder.eva_utils import (
@@ -21,6 +20,9 @@ FactorSingleFeedback = CoSTEERSingleFeedbackDeprecated
 # ``/path/to/factor.py:12: FutureWarning: ...`` (optionally prefixed by the logging module's
 # ``WARNING:py.warnings:`` when ``logging.captureWarnings`` is enabled).
 _WARNING_HEADER_RE = re.compile(r"^(?:WARNING:py\.warnings:)?\S.*?:\d+: \w*Warning:(?: |$)")
+# Warnings whose filename is a pseudo-file such as ``<string>`` (``python -c`` or ``exec``),
+# ``<stdin>`` or ``<frozen ...>`` have no source to echo, so no source line follows them.
+_NO_SOURCE_FILENAME_RE = re.compile(r"^(?:WARNING:py\.warnings:)?<[^<>]*>:\d+: ")
 # Lines that start a new diagnostic block and therefore never belong to a preceding warning.
 _DIAGNOSTIC_BOUNDARY_PREFIXES = (
     "Traceback (most recent call last):",
@@ -51,6 +53,10 @@ def _consume_warning_block(lines: list[str], start: int) -> int | None:
         return None
     n = len(lines)
     i = start + 1
+    if _NO_SOURCE_FILENAME_RE.match(lines[start]):
+        # No source line is echoed, so the following lines are unrelated output and must be
+        # kept. Only an attached tracemalloc traceback (handled below) can belong to it.
+        return _consume_tracemalloc_block(lines, i)
     # Continuation lines of a multi-line warning message precede the echoed source line.
     j = i
     while j < n and not _is_warning_source_line(lines[j]):
@@ -67,7 +73,12 @@ def _consume_warning_block(lines: list[str], start: int) -> int | None:
         i = j + 1
     elif i < n and _is_warning_source_line(lines[i]):
         i += 1
-    # Optional tracemalloc allocation traceback that belongs to the warning.
+    return _consume_tracemalloc_block(lines, i)
+
+
+def _consume_tracemalloc_block(lines: list[str], i: int) -> int:
+    """Skip the optional ``tracemalloc`` allocation traceback that belongs to a warning."""
+    n = len(lines)
     if i < n and lines[i] == _TRACEMALLOC_HEADER:
         i += 1
         while i < n and (_TRACEMALLOC_FRAME_RE.match(lines[i]) or lines[i].startswith("    ")):
@@ -126,7 +137,7 @@ class FactorEvaluatorForCoder(CoSTEEREvaluator):
             and target_task_information in queried_knowledge.success_task_to_knowledge_dict
         ):
             return queried_knowledge.success_task_to_knowledge_dict[target_task_information].feedback
-        elif queried_knowledge is not None and target_task_information in queried_knowledge.failed_task_info_set:
+        if queried_knowledge is not None and target_task_information in queried_knowledge.failed_task_info_set:
             return FactorSingleFeedback(
                 execution_feedback="This task has failed too many times, skip implementation.",
                 value_generated_flag=False,
@@ -136,67 +147,66 @@ class FactorEvaluatorForCoder(CoSTEEREvaluator):
                 final_feedback="This task has failed too many times, skip final decision evaluation.",
                 final_decision_based_on_gt=False,
             )
+        factor_feedback = FactorSingleFeedback()
+
+        # 1. Get factor execution feedback to generated implementation and remove the long list of numbers in execution feedback
+        (
+            execution_feedback,
+            gen_df,
+        ) = implementation.execute()
+
+        execution_feedback = re.sub(r"(?<=\D)(,\s+-?\d+\.\d+){50,}(?=\D)", ", ", execution_feedback)
+        factor_feedback.execution_feedback = remove_warning_diagnostics(execution_feedback)
+
+        # 2. Get factor value feedback
+        if gen_df is None:
+            factor_feedback.value_feedback = "No factor value generated, skip value evaluation."
+            factor_feedback.value_generated_flag = False
+            decision_from_value_check = None
         else:
-            factor_feedback = FactorSingleFeedback()
-
-            # 1. Get factor execution feedback to generated implementation and remove the long list of numbers in execution feedback
+            factor_feedback.value_generated_flag = True
             (
-                execution_feedback,
-                gen_df,
-            ) = implementation.execute()
+                factor_feedback.value_feedback,
+                decision_from_value_check,
+            ) = self.value_evaluator.evaluate(
+                implementation=implementation, gt_implementation=gt_implementation, version=target_task.version,
+            )
 
-            execution_feedback = re.sub(r"(?<=\D)(,\s+-?\d+\.\d+){50,}(?=\D)", ", ", execution_feedback)
-            factor_feedback.execution_feedback = remove_warning_diagnostics(execution_feedback)
+        factor_feedback.final_decision_based_on_gt = gt_implementation is not None
 
-            # 2. Get factor value feedback
-            if gen_df is None:
-                factor_feedback.value_feedback = "No factor value generated, skip value evaluation."
-                factor_feedback.value_generated_flag = False
-                decision_from_value_check = None
-            else:
-                factor_feedback.value_generated_flag = True
-                (
-                    factor_feedback.value_feedback,
-                    decision_from_value_check,
-                ) = self.value_evaluator.evaluate(
-                    implementation=implementation, gt_implementation=gt_implementation, version=target_task.version
-                )
-
-            factor_feedback.final_decision_based_on_gt = gt_implementation is not None
-
-            if decision_from_value_check is not None and decision_from_value_check is True:
-                # To avoid confusion, when same_value_or_high_correlation is True, we do not need code feedback
-                factor_feedback.code_feedback = "Final decision is True and there are no code critics."
-                factor_feedback.final_decision = decision_from_value_check
-                factor_feedback.final_feedback = "Value evaluation passed, skip final decision evaluation."
-            elif decision_from_value_check is not None and decision_from_value_check is False:
-                factor_feedback.code_feedback, _ = self.code_evaluator.evaluate(
-                    target_task=target_task,
-                    implementation=implementation,
-                    execution_feedback=factor_feedback.execution_feedback,
-                    value_feedback=factor_feedback.value_feedback,
-                    gt_implementation=gt_implementation,
-                )
-                factor_feedback.final_decision = decision_from_value_check
-                factor_feedback.final_feedback = "Value evaluation failed, skip final decision evaluation."
-            else:
-                factor_feedback.code_feedback, _ = self.code_evaluator.evaluate(
-                    target_task=target_task,
-                    implementation=implementation,
-                    execution_feedback=factor_feedback.execution_feedback,
-                    value_feedback=factor_feedback.value_feedback,
-                    gt_implementation=gt_implementation,
-                )
-                (
-                    factor_feedback.final_decision,
-                    factor_feedback.final_feedback,
-                ) = self.final_decision_evaluator.evaluate(
-                    target_task=target_task,
-                    execution_feedback=factor_feedback.execution_feedback,
-                    value_feedback=factor_feedback.value_feedback,
-                    code_feedback=factor_feedback.code_feedback,
-                )
-            return factor_feedback
+        if decision_from_value_check is not None and decision_from_value_check is True:
+            # To avoid confusion, when same_value_or_high_correlation is True, we do not need code feedback
+            factor_feedback.code_feedback = "Final decision is True and there are no code critics."
+            factor_feedback.final_decision = decision_from_value_check
+            factor_feedback.final_feedback = "Value evaluation passed, skip final decision evaluation."
+        elif decision_from_value_check is not None and decision_from_value_check is False:
+            factor_feedback.code_feedback, _ = self.code_evaluator.evaluate(
+                target_task=target_task,
+                implementation=implementation,
+                execution_feedback=factor_feedback.execution_feedback,
+                value_feedback=factor_feedback.value_feedback,
+                gt_implementation=gt_implementation,
+            )
+            factor_feedback.final_decision = decision_from_value_check
+            factor_feedback.final_feedback = "Value evaluation failed, skip final decision evaluation."
+        else:
+            factor_feedback.code_feedback, _ = self.code_evaluator.evaluate(
+                target_task=target_task,
+                implementation=implementation,
+                execution_feedback=factor_feedback.execution_feedback,
+                value_feedback=factor_feedback.value_feedback,
+                gt_implementation=gt_implementation,
+            )
+            (
+                factor_feedback.final_decision,
+                factor_feedback.final_feedback,
+            ) = self.final_decision_evaluator.evaluate(
+                target_task=target_task,
+                execution_feedback=factor_feedback.execution_feedback,
+                value_feedback=factor_feedback.value_feedback,
+                code_feedback=factor_feedback.code_feedback,
+            )
+        return factor_feedback
 
 
 # TODO:

@@ -6,8 +6,19 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
-
 from rdagent.components.coder.factor_coder.evaluators import remove_warning_diagnostics
+
+
+def run_command(code: str) -> str:
+    """Run ``code`` with ``python -c`` and return its combined stdout/stderr."""
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    return proc.stdout
 
 
 def run_script(source: str, *args: str) -> str:
@@ -105,6 +116,48 @@ class RemoveWarningDiagnosticsTest(unittest.TestCase):
         )
         self.assertIn("second line", output)
         self.assertEqual(remove_warning_diagnostics(output), "factor computed\n")
+
+    def test_warning_without_source_line_keeps_following_failure_output(self):
+        # ``python -c`` reports warnings as ``<string>:...``, which has no source line to echo.
+        for reason in ("missing factor", "invalid shape"):
+            with self.subTest(reason=reason):
+                output = run_command(
+                    "import warnings, sys; warnings.warn('old API'); "
+                    f"sys.exit('Validation failed: {reason}\\n  expected 2 columns')",
+                )
+                self.assertIn("<string>:1: UserWarning: old API", output)
+
+                filtered = remove_warning_diagnostics(output)
+                self.assertNotIn("UserWarning", filtered)
+                self.assertEqual(filtered, f"Validation failed: {reason}\n  expected 2 columns\n")
+
+    def test_warning_without_source_line_keeps_immediately_indented_output(self):
+        feedback = "<string>:1: UserWarning: old API\n  expected 2 columns\n"
+        self.assertEqual(remove_warning_diagnostics(feedback), "  expected 2 columns\n")
+
+        feedback = "<stdin>:2: UserWarning: stdin warn\nValidation failed\n  detail\n"
+        self.assertEqual(remove_warning_diagnostics(feedback), "Validation failed\n  detail\n")
+
+        feedback = (
+            "WARNING:py.warnings:<string>:1: UserWarning: cap\n\n"
+            "Validation failed: missing factor\n  expected 2 columns\n"
+        )
+        self.assertEqual(
+            remove_warning_diagnostics(feedback),
+            "\nValidation failed: missing factor\n  expected 2 columns\n",
+        )
+
+    def test_warning_without_source_line_followed_by_traceback_or_at_end(self):
+        output = run_command("import warnings; warnings.warn('old API'); raise ValueError('boom')")
+        self.assertIn("<string>:1: UserWarning: old API", output)
+        filtered = remove_warning_diagnostics(output)
+        self.assertNotIn("UserWarning", filtered)
+        self.assertIn("Traceback (most recent call last):", filtered)
+        self.assertIn("ValueError: boom", filtered)
+
+        output = run_command("import warnings; warnings.warn('old API')")
+        self.assertIn("UserWarning: old API", output)
+        self.assertEqual(remove_warning_diagnostics(output), "")
 
     def test_ordinary_warning_and_its_source_line_are_removed(self):
         feedback = "/path/to/factor.py:3: UserWarning: ordinary\n" '  warnings.warn("ordinary")\n' "done\n"
