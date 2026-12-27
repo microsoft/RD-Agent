@@ -3,6 +3,7 @@ import json
 from abc import abstractmethod
 from typing import Dict, Tuple
 
+import numpy as np
 import pandas as pd
 
 from rdagent.components.coder.factor_coder.config import FACTOR_COSTEER_SETTINGS
@@ -314,6 +315,128 @@ class FactorMissingValuesEvaluator(FactorEvaluator):
             )
 
 
+_EXACT_FLOAT64_INT_LIMIT = 1 << 52
+
+
+def _promote_integers_to_nullable_64(df: pd.DataFrame) -> pd.DataFrame:
+    """Promote integer columns to nullable 64-bit dtypes so alignment does not upcast to float64."""
+    if df.columns.is_unique:
+        cols = {}
+        changed = False
+        for col in df.columns:
+            series = df[col]
+            if pd.api.types.is_unsigned_integer_dtype(series.dtype):
+                cols[col] = series.astype("UInt64")
+                changed = True
+            elif pd.api.types.is_integer_dtype(series.dtype):
+                cols[col] = series.astype("Int64")
+                changed = True
+            else:
+                cols[col] = series
+        return pd.DataFrame(cols, index=df.index, columns=df.columns) if changed else df
+
+    parts = []
+    changed = False
+    for idx in range(df.shape[1]):
+        series = df.iloc[:, idx]
+        if pd.api.types.is_unsigned_integer_dtype(series.dtype):
+            parts.append(series.astype("UInt64"))
+            changed = True
+        elif pd.api.types.is_integer_dtype(series.dtype):
+            parts.append(series.astype("Int64"))
+            changed = True
+        else:
+            parts.append(series)
+    if not changed:
+        return df
+    promoted = pd.concat(parts, axis=1) if parts else pd.DataFrame(index=df.index)
+    promoted.columns = df.columns
+    return promoted
+
+
+def _compare_int_and_float_series(int_s: pd.Series, flt_s: pd.Series, tolerance: float) -> pd.Series:
+    result = np.zeros(len(int_s), dtype=bool)
+    float_arr = flt_s.to_numpy(dtype=np.float64, na_value=np.nan)
+    valid_mask = int_s.notna().to_numpy(dtype=bool) & np.isfinite(float_arr)
+    if not valid_mask.any():
+        return pd.Series(result, index=int_s.index, name=int_s.name, dtype=bool)
+
+    valid_idx = np.flatnonzero(valid_mask)
+    is_unsigned = pd.api.types.is_unsigned_integer_dtype(int_s.dtype)
+    int_valid = int_s.iloc[valid_idx].to_numpy(dtype=np.uint64 if is_unsigned else np.int64)
+    float_valid = float_arr[valid_idx]
+
+    # Every finite IEEE-754 binary float with |f| >= 2**52 has ULP >= 1.0 and is an exact integer.
+    large_float = np.abs(float_valid) >= _EXACT_FLOAT64_INT_LIMIT
+    if is_unsigned:
+        small_both = (~large_float) & (int_valid <= np.uint64(_EXACT_FLOAT64_INT_LIMIT))
+    else:
+        small_both = (~large_float) & (int_valid >= -_EXACT_FLOAT64_INT_LIMIT) & (int_valid <= _EXACT_FLOAT64_INT_LIMIT)
+
+    if small_both.any():
+        result[valid_idx[small_both]] = (
+            np.abs(int_valid[small_both].astype(np.float64) - float_valid[small_both]) < tolerance
+        )
+
+    if large_float.any():
+        result[valid_idx[large_float]] = [
+            abs(int(iv) - int(fv)) < tolerance
+            for iv, fv in zip(int_valid[large_float], float_valid[large_float], strict=False)
+        ]
+
+    return pd.Series(result, index=int_s.index, name=int_s.name, dtype=bool)
+
+
+def _compare_aligned_series(gen_s: pd.Series, gt_s: pd.Series, tolerance: float) -> pd.Series:
+    gen_is_int = pd.api.types.is_integer_dtype(gen_s.dtype)
+    gt_is_int = pd.api.types.is_integer_dtype(gt_s.dtype)
+    gen_is_float = pd.api.types.is_float_dtype(gen_s.dtype)
+    gt_is_float = pd.api.types.is_float_dtype(gt_s.dtype)
+
+    if gen_is_int and gt_is_int:
+        if tolerance <= 1.0:
+            return gen_s.eq(gt_s).fillna(value=False).astype(bool)
+        valid = gen_s.notna() & gt_s.notna()
+        out = pd.Series(data=False, index=gen_s.index, name=gen_s.name, dtype=bool)
+        if valid.any():
+            out.loc[valid] = [abs(int(a) - int(b)) < tolerance for a, b in zip(gen_s[valid], gt_s[valid], strict=False)]
+        return out
+
+    if gen_is_float and gt_is_float:
+        gen_arr = gen_s.to_numpy(dtype=np.float64, na_value=np.nan)
+        gt_arr = gt_s.to_numpy(dtype=np.float64, na_value=np.nan)
+        with np.errstate(invalid="ignore", over="ignore"):
+            close = np.abs(gen_arr - gt_arr) < tolerance
+        return pd.Series(close, index=gen_s.index, name=gen_s.name, dtype=bool)
+
+    if gen_is_int and gt_is_float:
+        return _compare_int_and_float_series(gen_s, gt_s, tolerance)
+
+    if gen_is_float and gt_is_int:
+        res = _compare_int_and_float_series(gt_s, gen_s, tolerance)
+        res.name = gen_s.name
+        return res
+
+    return gen_s.sub(gt_s).abs().lt(tolerance).fillna(value=False).astype(bool)
+
+
+def _compare_df_within_tolerance(
+    gen_df: pd.DataFrame,
+    gt_df: pd.DataFrame,
+    tolerance: float = 1e-6,
+) -> pd.DataFrame:
+    gen_aligned, gt_aligned = _promote_integers_to_nullable_64(gen_df).align(_promote_integers_to_nullable_64(gt_df))
+    if gen_aligned.shape[1] == 0:
+        return pd.DataFrame(index=gen_aligned.index, columns=gen_aligned.columns, dtype=bool)
+    compared_cols = [
+        _compare_aligned_series(gen_aligned.iloc[:, idx], gt_aligned.iloc[:, idx], tolerance)
+        for idx in range(gen_aligned.shape[1])
+    ]
+    close_values = pd.concat(compared_cols, axis=1)
+    close_values.columns = gen_aligned.columns
+    return close_values
+
+
 class FactorEqualValueRatioEvaluator(FactorEvaluator):
     def evaluate(
         self,
@@ -326,23 +449,19 @@ class FactorEqualValueRatioEvaluator(FactorEvaluator):
                 "The source dataframe is None. Please check the implementation.",
                 -1,
             )
-        try:
-            close_values = gen_df.sub(gt_df).abs().lt(1e-6)
-            result_int = close_values.astype(int)
-            pos_num = result_int.sum().sum()
-            acc_rate = pos_num / close_values.size
-        except:
-            close_values = gen_df
-        if close_values.all().iloc[0]:
+        close_values = _compare_df_within_tolerance(gen_df, gt_df, tolerance=1e-6)
+        result_int = close_values.astype(int)
+        pos_num = result_int.sum().sum()
+        acc_rate = pos_num / close_values.size
+        if bool(close_values.all(axis=None)):
             return (
                 "All values in the dataframes are equal within the tolerance of 1e-6.",
                 acc_rate,
             )
-        else:
-            return (
-                "Some values differ by more than the tolerance of 1e-6. Check for rounding errors or differences in the calculation methods.",
-                acc_rate,
-            )
+        return (
+            "Some values differ by more than the tolerance of 1e-6. Check for rounding errors or differences in the calculation methods.",
+            acc_rate,
+        )
 
 
 class FactorCorrelationEvaluator(FactorEvaluator):
