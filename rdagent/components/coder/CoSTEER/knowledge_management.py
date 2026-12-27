@@ -513,21 +513,13 @@ class CoSTEERRAGStrategyV2(CoSTEERRAGStrategy):
         else:
             error_contents = ["Undefined Error"]
 
-        all_error_nodes = self.knowledgebase.graph.get_all_nodes_by_label_list(["error"])
-        if not len(all_error_nodes):
-            return error_contents
-        else:
-            error_list = []
-            for error_content in error_contents:
-                for error_node in all_error_nodes:
-                    if error_content == error_node.content:
-                        error_list.append(error_node)
-                    else:
-                        error_list.append(error_content)
-                    if error_list[-1] in error_list[:-1]:
-                        error_list.pop()
-
-            return error_list
+        error_list: list[UndirectedNode | str] = []
+        for error_content in error_contents:
+            matched_node = self.knowledgebase.graph.find_node(content=error_content, label="error")
+            item: UndirectedNode | str = matched_node if matched_node is not None else error_content
+            if item not in error_list:
+                error_list.append(item)
+        return error_list
 
     def former_trace_query(
         self,
@@ -759,10 +751,17 @@ class CoSTEERRAGStrategyV2(CoSTEERRAGStrategy):
                 error_nodes = []
                 for error_node in last_knowledge_error_analysis_result:
                     if not isinstance(error_node, UndirectedNode):
-                        error_node = self.knowledgebase.graph_get_node_by_content(content=error_node)
+                        error_node = self.knowledgebase.graph.find_node(
+                            content=error_node,
+                            label="error",
+                        ) or self.knowledgebase.graph_get_node_by_content(
+                            content=error_node,
+                            constraint_labels=["error"],
+                        )
                         if error_node is None:
                             continue
-                    error_nodes.append(error_node)
+                    if error_node not in error_nodes:
+                        error_nodes.append(error_node)
 
                 if len(error_nodes) > 1:
                     task_trace_node_list = self.knowledgebase.graph_query_by_intersection(
@@ -907,8 +906,8 @@ class CoSTEERKnowledgeBaseV2(EvolvingKnowledgeBase):
                 )
                 self.node_to_implementation_knowledge_dict[trace_node.id] = trace_unit
                 for node_index, error_node in enumerate(success_task_error_analysis_record[index]):
-                    if type(error_node).__name__ == "str":
-                        queried_node = self.graph.get_node_by_content(content=error_node)
+                    if isinstance(error_node, str):
+                        queried_node = self.graph.find_node(content=error_node, label="error")
                         if queried_node is None:
                             new_error_node = UndirectedNode(content=error_node, label="error")
                             self.graph.add_node(node=new_error_node)
@@ -928,8 +927,12 @@ class CoSTEERKnowledgeBaseV2(EvolvingKnowledgeBase):
     def query(self):
         pass
 
-    def graph_get_node_by_content(self, content: str) -> UndirectedNode:
-        return self.graph.get_node_by_content(content=content)
+    def graph_get_node_by_content(
+        self,
+        content: str,
+        constraint_labels: list[str] | None = None,
+    ) -> UndirectedNode | None:
+        return self.graph.get_node_by_content(content=content, constraint_labels=constraint_labels)
 
     def graph_query_by_content(
         self,
