@@ -178,17 +178,53 @@ def is_function_called(source_code: str, func_name: str) -> bool:
 def remove_function(source_code: str, function_name: str) -> str:
     """
     Remove a function definition from the source code.
+
+    Decorators are removed together with the function they belong to: in the
+    AST a decorator lives in ``node.decorator_list`` and is not part of the
+    ``node.lineno``..``node.end_lineno`` body span. Removing only the body left
+    dangling decorators behind, which either produced invalid syntax (when a
+    ``if __name__ == "__main__"`` block followed) or silently attached the
+    decorator to the next function (#1561).
     """
     tree = ast.parse(source_code)
     lines = source_code.splitlines()
 
     for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name == function_name:
-            start_lineno = node.lineno - 1
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function_name:
+            # Start at the `@` token of the earliest decorator, not at the
+            # decorator expression's first line: parenthesized decorators such
+            # as `@(\n cache\n)` put the expression below the `@` line.
+            if node.decorator_list:
+                first_decorator_line = min(d.lineno for d in node.decorator_list)
+                start_lineno = _decorator_token_line(source_code, first_decorator_line) - 1
+            else:
+                start_lineno = node.lineno - 1
             end_lineno = node.end_lineno
             return "\n".join(lines[:start_lineno] + lines[end_lineno:])
 
     return source_code
+
+
+def _decorator_token_line(source_code: str, first_decorator_line: int) -> int:
+    """Return the line of the top-level `@` starting the decorator at/before `first_decorator_line`.
+
+    In the AST a decorator's `lineno` points at its expression, which for a
+    parenthesized decorator (`@(\n    dec\n)`) is below the `@` token itself.
+    A top-level `@` OP token always begins a decorator line, so scanning for
+    the last column-0 `@` at or before the expression line finds its start.
+    """
+    at_line = first_decorator_line
+    for tok_type, tok_string, (srow, scol), _, _ in tokenize.generate_tokens(
+        io.StringIO(source_code).readline
+    ):
+        if (
+            tok_type == tokenize.OP
+            and tok_string == "@"
+            and scol == 0
+            and srow <= first_decorator_line
+        ):
+            at_line = srow
+    return at_line
 
 
 def remove_main_block(source_code: str) -> str:
@@ -252,9 +288,13 @@ def extract_top_level_functions_with_decorators_and_comments(
         if node.name == "main":
             continue
 
-        # Determine the starting line: earliest decorator if present, else the def/async line
+        # Determine the starting line: `@` token of the earliest decorator if
+        # present (parenthesized decorators put the expression below `@`), else
+        # the def/async line.
         if node.decorator_list:
-            start_lineno = min(d.lineno for d in node.decorator_list)
+            start_lineno = _decorator_token_line(
+                code, min(d.lineno for d in node.decorator_list)
+            )
         else:
             start_lineno = node.lineno
 
