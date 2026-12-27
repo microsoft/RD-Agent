@@ -844,6 +844,35 @@ class TestRemoveFunction(unittest.TestCase):
         )
         self.assertEqual(len(next_batch.decorator_list), 0)
 
+    def test_parenthesized_decorator_removed_from_at_sign(self):
+        """A parenthesized decorator starts at `@`, above its AST expression's lineno."""
+        code = S(
+            [
+                "from functools import cache",
+                "@(",
+                "    cache",
+                ")",
+                "def main(): pass",
+                "def keep(): pass",
+            ]
+        )
+        cleaned_code = remove_function(code, "main")
+        self.assertEqual(cleaned_code, S(["from functools import cache", "def keep(): pass"]))
+        ast.parse(cleaned_code)
+
+    def test_undecorated_function_after_decorated_one(self):
+        """Removing an undecorated function must not eat a preceding `@` token."""
+        code = S(
+            [
+                "@cache",
+                "def keep(): pass",
+                "def main(): pass",
+            ]
+        )
+        cleaned_code = remove_function(code, "main")
+        self.assertEqual(cleaned_code, S(["@cache", "def keep(): pass"]))
+        ast.parse(cleaned_code)
+
 
 class TestRemoveMainBlock(unittest.TestCase):
     def test_happy_path(self):
