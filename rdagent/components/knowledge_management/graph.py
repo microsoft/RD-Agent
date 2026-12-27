@@ -175,20 +175,30 @@ class UndirectedGraph(Graph):
     def get_node(self, node_id: str) -> UndirectedNode:
         return self.nodes.get(node_id)
 
-    def get_node_by_content(self, content: str) -> UndirectedNode | None:
+    def get_node_by_content(
+        self,
+        content: str,
+        constraint_labels: list[str] | None = None,
+    ) -> UndirectedNode | None:
         """
-        Get node by semantic distance
+        Get node by exact content match first, falling back to semantic distance.
         Parameters
         ----------
         content
+        constraint_labels
 
         Returns
         -------
 
         """
-        if content == "Model":
-            pass
-        match = self.semantic_search(node=content, similarity_threshold=0.999)
+        for node in self.nodes.values():
+            if node.content == content and (constraint_labels is None or node.label in constraint_labels):
+                return node
+        match = self.semantic_search(
+            node=content,
+            similarity_threshold=0.999,
+            constraint_labels=constraint_labels,
+        )
         if match:
             return match[0]
         return None
