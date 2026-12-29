@@ -201,11 +201,9 @@ class FactorImplementEval(BaseEval):
         # None: indicate that it raises exception and get no results
         sum_res = {}
         for factor_name, runs in res.items():
-            for fi, err_or_res_l in runs:
-                # NOTE:  str(fi) may not be unique!!  Because the workspace can be skipped when hitting the cache.
-                uniq_key = f"{str(fi)},{id(fi)}"
-
-                key = (factor_name, uniq_key)
+            for run_index, (fi, err_or_res_l) in enumerate(runs):
+                # A cached workspace can appear in more than one round.
+                key = (factor_name, f"{fi},{run_index}")
                 val = {}
                 if isinstance(err_or_res_l, Exception):
                     val["run factor error"] = str(err_or_res_l.__class__)
