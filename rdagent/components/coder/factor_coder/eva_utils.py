@@ -399,7 +399,7 @@ class FactorValueEvaluator(FactorEvaluator):
         # Initialize result variables
         row_result = 0
         index_result = 0
-        output_format_result = None
+        missing_counts_match = None
         equal_value_ratio_result = 0
         high_correlation_result = False
         row_result = None
@@ -438,7 +438,7 @@ class FactorValueEvaluator(FactorEvaluator):
             feedback_str, index_result = FactorIndexEvaluator(self.scen).evaluate(implementation, gt_implementation)
             conclusions.append(feedback_str)
 
-            feedback_str, output_format_result = FactorMissingValuesEvaluator(self.scen).evaluate(
+            feedback_str, missing_counts_match = FactorMissingValuesEvaluator(self.scen).evaluate(
                 implementation, gt_implementation
             )
             conclusions.append(feedback_str)
@@ -460,15 +460,11 @@ class FactorValueEvaluator(FactorEvaluator):
         # Combine all conclusions into a single string
         conclusion_str = "\n".join(conclusions)
 
-        if gt_implementation is not None and (equal_value_ratio_result > 0.99) or high_correlation_result:
+        if daily_check_result is False or inf_evaluate_res is False:
+            decision_from_value_check = False
+        elif gt_implementation is not None and (equal_value_ratio_result > 0.99 or high_correlation_result):
             decision_from_value_check = True
-        elif (
-            row_result is not None
-            and row_result <= 0.99
-            or output_format_result is False
-            or daily_check_result is False
-            or inf_evaluate_res is False
-        ):
+        elif (row_result is not None and row_result <= 0.99) or missing_counts_match is False:
             decision_from_value_check = False
         else:
             decision_from_value_check = None
