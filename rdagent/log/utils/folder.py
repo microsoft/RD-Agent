@@ -24,8 +24,10 @@ def get_first_session_file_after_duration(log_folder: str | Path, duration: str 
             session_obj: LoopBase = secure_pickle_load(f)
         timer = session_obj.timer
         all_duration = timer.all_duration
-        remain_time_duration = timer.remain_time()
-        if all_duration is None or remain_time_duration is None:
+        # LoopBase.dump saves the remaining time. Calling remain_time() would
+        # recalculate it against the wall clock when the summary is generated.
+        remain_time_duration = getattr(timer, "_remain_time_duration", None)
+        if not timer.started or all_duration is None or remain_time_duration is None:
             msg = "Timer is not configured"
             raise ValueError(msg)
         time_spent = all_duration - remain_time_duration
