@@ -303,6 +303,10 @@ class PipelineCoSTEEREvaluator(CoSTEEREvaluator):
             init_kwargs_update_func=PipelineSingleFeedback.val_and_update_init_dict,
         )
 
+        if result.exit_code != 0:
+            wfb.return_checking = wfb.return_checking or ""
+            wfb.execution = f"{wfb.execution or ''}\n[Error] main.py exited with code {result.exit_code}."
+
         # judge whether we should perform documentation search
         do_documentation_search = enable_mcp_documentation_search and wfb.requires_documentation_search
 
@@ -345,4 +349,7 @@ class PipelineCoSTEEREvaluator(CoSTEEREvaluator):
         if nb_conversion_ret_code != 0 and wfb.final_decision is True:
             wfb.final_decision = False
             wfb.return_checking += "\n" + nb_conversion_check_text
+        # The output checks above only append diagnostics while the review is positive.
+        if result.exit_code != 0:
+            wfb.final_decision = False
         return wfb
