@@ -92,13 +92,14 @@ class PythonBatchPatchOut(AgentOut):
         return T(".tpl:PythonBatchPatchOut").r()
 
     @classmethod
-    def extract_output(cls, resp: str, prefix: Path | None = None) -> str:
+    def extract_output(cls, resp: str, prefix: Path | None = None) -> dict[str, str]:
         code_blocks = {}
-        # Step 1: extract patch by pattern
         patch_pattern = re.compile(r"(\*\*\* Begin Patch\s*(.*?)\s*\*\*\* End Patch)", re.DOTALL)
         matches = patch_pattern.findall(resp)
         for match in matches:
             code_blocks.update(apply_patch_from_text(match[0], inplace=False, prefix=prefix))
 
-        # Step 2: apply the patch, this will modify the file in place
+        # The runner matches edits against the relative keys in FBWorkspace.file_dict.
+        if prefix is not None:
+            return {Path(path).relative_to(prefix).as_posix(): code for path, code in code_blocks.items()}
         return code_blocks
