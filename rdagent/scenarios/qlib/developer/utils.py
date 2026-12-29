@@ -118,7 +118,7 @@ def _process_message_and_df(
         logger.warning(f"Factor data from {source_name} is skipped due to invalid index structure: {index_info}")
         return f"{error_message}Factor data from {source_name} is skipped due to invalid index: {index_info}. "
 
-    time_diff = df.index.get_level_values("datetime").to_series().diff().dropna().unique()
+    time_diff = normalized_df.index.get_level_values("datetime").to_series().diff().dropna().unique()
     if pd.Timedelta(minutes=1) in time_diff:
         logger.warning(f"Factor data from {source_name} is not generated.")
         return error_message
