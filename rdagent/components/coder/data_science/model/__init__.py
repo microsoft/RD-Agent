@@ -18,7 +18,7 @@ from rdagent.components.coder.data_science.model.eval import (
 from rdagent.components.coder.data_science.model.exp import ModelTask
 from rdagent.components.coder.data_science.share.ds_costeer import DSCoSTEER
 from rdagent.core.exception import CoderError
-from rdagent.core.experiment import FBWorkspace
+from rdagent.core.experiment import FBWorkspace, Task
 from rdagent.core.scenario import Scenario
 from rdagent.oai.llm_utils import APIBackend
 from rdagent.utils.agent.ret import PythonBatchEditOut
@@ -129,6 +129,11 @@ class ModelMultiProcessEvolvingStrategy(MultiProcessEvolvingStrategy):
             raise CoderError("Failed to generate a new model code.")
 
         return batch_edit
+
+    def _cached_edits(self, target_task: Task, implementation: FBWorkspace) -> dict[str, str]:
+        # Model tasks share the experiment workspace. A successful removal leaves the model file absent.
+        filename = f"{target_task.name}.py"
+        return {filename: implementation.file_dict.get(filename, FBWorkspace.DEL_KEY)}
 
     def assign_code_list_to_evo(self, code_list: list[dict[str, str]], evo):
         """

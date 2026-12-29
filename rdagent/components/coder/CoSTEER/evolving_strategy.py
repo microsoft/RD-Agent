@@ -105,6 +105,9 @@ class MultiProcessEvolvingStrategy(EvolvingStrategy):
 
         return evo
 
+    def _cached_edits(self, target_task: Task, implementation: FBWorkspace) -> dict[str, str]:
+        return implementation.file_dict
+
     def evolve_iter(
         self,
         *,
@@ -129,11 +132,8 @@ class MultiProcessEvolvingStrategy(EvolvingStrategy):
         for index, target_task in enumerate(evo.sub_tasks):
             target_task_desc = target_task.get_task_information()
             if target_task_desc in queried_knowledge.success_task_to_knowledge_dict:
-                # NOTE: very weird logic:
-                # it depends on the knowledge to set the already finished task
-                code_list[index] = queried_knowledge.success_task_to_knowledge_dict[
-                    target_task_desc
-                ].implementation.file_dict
+                cached = queried_knowledge.success_task_to_knowledge_dict[target_task_desc]
+                code_list[index] = self._cached_edits(target_task, cached.implementation)
             else:
                 # Schedule the task only if:
                 # - it is not marked failed
