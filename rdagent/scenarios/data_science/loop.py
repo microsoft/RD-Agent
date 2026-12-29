@@ -375,10 +375,9 @@ class DataScienceRDLoop(RDLoop):
         Since knowledge_base is big and we don't want to dump it every time
         So we remove it from the trace before dumping and restore it after.
         """
-        backup_knowledge_base = None
-        if self.trace.knowledge_base is not None:
-            backup_knowledge_base = self.trace.knowledge_base
-            self.trace.knowledge_base = None
-        super().dump(path)
-        if backup_knowledge_base is not None:
+        backup_knowledge_base = self.trace.knowledge_base
+        self.trace.knowledge_base = None
+        try:
+            super().dump(path)
+        finally:
             self.trace.knowledge_base = backup_knowledge_base
