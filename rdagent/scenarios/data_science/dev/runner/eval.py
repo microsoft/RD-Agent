@@ -219,8 +219,13 @@ class DSRunnerEvaluator(CoSTEEREvaluator):
             user_prompt=user_prompt,
             # init_kwargs_update_func=DSRunnerFeedback.val_and_update_init_dict,
         )
+        if execute_ret_code != 0:
+            feedback.acceptable = False
+            feedback.return_checking = feedback.return_checking or ""
+            feedback.execution = f"{feedback.execution or ''}\n[Error] main.py exited with code {execute_ret_code}."
+
         try:
-            feedback.score = score_df.loc["ensemble"].iloc[0] if score_ret_code == 0 else None
+            feedback.score = score_df.loc["ensemble"].iloc[0] if execute_ret_code == 0 and score_ret_code == 0 else None
         except:
             logger.error("Failed to get the score from scores.csv.")
             feedback.score = None
