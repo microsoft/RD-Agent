@@ -336,7 +336,6 @@ class DefaultSampler(DataSampler):
         )
         processed_files = []
         sample_used_file_names = set()
-        has_id_col = False
 
         for file_path in tqdm(files_to_process, desc="Processing data", unit="file"):
             sampled_file_path = self.sample_folder / file_path.relative_to(self.data_folder)
@@ -373,12 +372,7 @@ class DefaultSampler(DataSampler):
                     if "submission" in file_path.stem:
                         continue  # Skip submission files
                     for col in df_sampled.columns:
-                        if "id" in col:
-                            has_id_col = True
-                            sample_used_file_names.extend([df_sampled[col].astype(str).unique()])
-                            continue
-                    for col in df_sampled.columns:
-                        sample_used_file_names.extend([df_sampled[col].astype(str).unique()])
+                        sample_used_file_names.update(df_sampled[col].astype(str))
                 except Exception as e:
                     print(f"Error processing {file_path}: {e}")
                     continue
