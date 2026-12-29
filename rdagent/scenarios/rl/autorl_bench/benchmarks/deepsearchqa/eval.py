@@ -93,7 +93,7 @@ class DeepSearchQAEvaluator(BaseEvaluator):
         sampling_params = SamplingParams(
             temperature=0.0,
             max_tokens=256,
-            stop=["\nAction:", "\nThought:", "\nObservation:"],
+            stop=["\nThought:", "\nObservation:"],
         )
 
         # search tool
