@@ -191,7 +191,11 @@ class Parser:
             if not (def_str or section_str or index == 0):
                 raise DiffError(f"Invalid line in update section:\n{self._cur_line()}")
 
-            if def_str.strip():
+            context_end = None
+            if def_str.strip() and self.startswith("@@ "):
+                context_start, context_end = self._stacked_context(lines, def_str)
+                index = max(index, context_start)
+            elif def_str.strip():
                 found = False
                 if def_str not in lines[:index]:
                     for i, s in enumerate(lines[index:], index):
@@ -217,10 +221,44 @@ class Parser:
             self.fuzz += fuzz
             for ch in chunks:
                 ch.orig_index += new_index
+                # Surrounding context can include the next method, but edits cannot cross into it.
+                if context_end is not None and (
+                    ch.orig_index < index or ch.orig_index + len(ch.del_lines) > context_end
+                ):
+                    raise DiffError(f"Invalid context outside lines {index + 1}-{context_end}")
                 action.chunks.append(ch)
             index = new_index + len(next_ctx)
             self.index = end_idx
         return action
+
+    def _stacked_context(self, lines: list[str], first: str) -> tuple[int, int]:
+        headers = [first]
+        while self.startswith("@@ "):
+            headers.append(self.read_str("@@ "))
+
+        # Multiple hunks can repeat the enclosing class. Only the edit must follow the previous hunk.
+        index = 0
+        for header in headers:
+            match, fuzz = find_context_core(lines, [header], index)
+            if match == -1 and header.lstrip().startswith("class "):
+                # PythonBatchPatchOut's example omits the class declaration's colon.
+                match, fuzz = find_context_core(lines, [header.rstrip() + ":"], index)
+            if match == -1 or not header.strip():
+                raise DiffError(f"Invalid context at {index}: {header}")
+            self.fuzz += fuzz
+            index = match + 1
+
+            # A missing method or body must not redirect an edit to a sibling Python block.
+            declaration = lines[match]
+            if declaration.lstrip().startswith(("class ", "def ", "async def ")) and declaration.rstrip().endswith(":"):
+                indent = len(declaration) - len(declaration.lstrip())
+                for i in range(index, len(lines)):
+                    line = lines[i]
+                    if line.strip() and not line.lstrip().startswith("#") and len(line) - len(line.lstrip()) <= indent:
+                        lines = lines[:i]
+                        break
+
+        return index, len(lines)
 
     def _parse_add_file(self) -> PatchAction:
         lines: list[str] = []
