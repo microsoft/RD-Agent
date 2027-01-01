@@ -29,7 +29,7 @@ from rdagent.utils import md5_hash
 
 DEFAULT_QLIB_DOT_PATH = Path("./")
 
-from rdagent.oai.backend.base import APIBackend
+from rdagent.oai.backend.base import APIBackend, is_open_turn_continuation_endpoint
 
 try:
     from azure.identity import DefaultAzureCredential, get_bearer_token_provider
@@ -270,6 +270,24 @@ class DeprecBackend(APIBackend):
         """
         return False
 
+    def _supports_open_turn_continuation(
+        self,
+        response_format: dict | type[BaseModel] | None = None,
+        **kwargs: Any,
+    ) -> bool:
+        if self.use_llama2 or self.use_gcr_endpoint or self.chat_use_azure_deepseek or self.chat_use_azure:
+            return False
+        base_url = self.chat_openai_base_url
+        if not base_url and hasattr(self, "chat_client") and self.chat_client is not None:
+            client_base_url = getattr(self.chat_client, "base_url", None)
+            if client_base_url is not None:
+                base_url = str(client_base_url)
+        return is_open_turn_continuation_endpoint(
+            provider="openai",
+            api_base=base_url,
+            opt_in=LLM_SETTINGS.chat_continue_final_message,
+        )
+
     def _create_embedding_inner_function(self, input_content_list: list[str]) -> list[list[float]]:
         content_to_embedding_dict = {}
         for sliced_filtered_input_content_list in [
@@ -423,6 +441,9 @@ class DeprecBackend(APIBackend):
                         # NOTE: assumption: systemprompt is always the first message
                         break
                 call_kwargs["response_format"] = {"type": "json_object"}
+            extra_body = kwargs.get("extra_body")
+            if extra_body is not None:
+                call_kwargs["extra_body"] = dict(extra_body)
             response = self.chat_client.chat.completions.create(**call_kwargs)
 
             if self.chat_stream:
