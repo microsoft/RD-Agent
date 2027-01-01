@@ -97,7 +97,6 @@ class QlibModelHypothesis2Experiment(ModelHypothesis2Experiment):
                         sota_feedback = trace.hist[i][1]
                     specific_trace.hist.insert(0, trace.hist[i])
             if len(specific_trace.hist) > 0:
-                specific_trace.hist.reverse()
                 hypothesis_and_feedback = T("scenarios.qlib.prompts:hypothesis_and_feedback").r(
                     trace=specific_trace,
                 )
