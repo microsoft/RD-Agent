@@ -134,7 +134,7 @@ class BenchmarkAnalyzer:
         value_max_res = self.reformat_index(value_max)
 
         value_avg = (
-            (sum_df_clean["FactorEqualValueRatioEvaluator"] * format_issue)
+            (sum_df_clean["FactorEqualValueRatioEvaluator"].fillna(0.0) * format_issue)
             .unstack()
             .T.mean(axis=0)
             .to_frame("avg_value")
@@ -167,7 +167,7 @@ class BenchmarkAnalyzer:
         mean_df = pd.DataFrame(mean_values).T
 
         # Assign the MultiIndex to the DataFrame
-        mean_df.index = pd.MultiIndex.from_tuples([("-", "-", "Average")], names=["Factor", "Category", "Difficulty"])
+        mean_df.index = pd.MultiIndex.from_tuples([("-", "-", "Average")], names=df.index.names)
 
         # Append the mean values to the end of the dataframe
         df_w_mean = pd.concat([df, mean_df]).astype("float")
