@@ -4,7 +4,7 @@ hypothesis_generation:
     Please ensure your response is in JSON format as shown below:
     {
       "hypothesis": "A clear and concise hypothesis based on the provided information.",
-      "reason": "A detailed explanation supporting the generated hypothesis.",
+      "reason": "A detailed explanation supporting the generated hypothesis."
     }
 
   user: |-
