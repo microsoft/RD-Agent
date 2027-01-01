@@ -3,6 +3,7 @@ Handles conversion from a Python file to a Jupyter notebook.
 """
 
 import argparse
+import ast
 from typing import Optional
 
 import nbformat
@@ -17,6 +18,38 @@ from rdagent.log import rdagent_logger as logger
 from rdagent.oai.llm_utils import APIBackend
 from rdagent.utils.agent.ret import MarkdownAgentOut
 from rdagent.utils.agent.tpl import T
+
+
+def _remove_duplicate_sys_imports(code: str) -> str:
+    """
+    Remove standalone top-level `import sys` statements from the given code.
+
+    Only lines containing nothing but a top-level unaliased `import sys`
+    statement are removed, so comments, string literals, indented imports,
+    and lines with additional statements are preserved.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return code
+
+    lines = code.splitlines(keepends=True)
+    lines_to_remove: set[int] = set()
+    for node in tree.body:
+        if (
+            isinstance(node, ast.Import)
+            and len(node.names) == 1
+            and node.names[0].name == "sys"
+            and node.names[0].asname is None
+            and node.lineno == node.end_lineno
+            and node.lineno <= len(lines)
+            and lines[node.lineno - 1].strip() == "import sys"
+        ):
+            lines_to_remove.add(node.lineno)
+
+    if not lines_to_remove:
+        return code
+    return "".join(line for index, line in enumerate(lines, start=1) if index not in lines_to_remove)
 
 
 class NotebookConverter:
@@ -68,9 +101,8 @@ class NotebookConverter:
             notebook.cells.append(nbformat.v4.new_markdown_cell(intro_content))
 
         if should_handle_argparse:
-            # Remove extra `import sys` since it will be added for argparse handling
-            if "import sys\n" in sections[0]["code"]:
-                sections[0]["code"] = sections[0]["code"].replace("import sys\n", "")
+            # Remove extra top-level `import sys` since it is added below for argparse handling
+            sections[0]["code"] = _remove_duplicate_sys_imports(sections[0]["code"])
 
             # Add sys.argv modification for argparse handling
             sections[0]["code"] = (
