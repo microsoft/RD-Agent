@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import ipaddress
 import json
 import re
 import sqlite3
@@ -12,6 +13,7 @@ from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Tuple, Type, Union, cast
+from urllib.parse import urlparse
 
 import pytz
 from pydantic import BaseModel, TypeAdapter
@@ -32,6 +34,240 @@ try:
     openai_imported = True
 except ImportError:
     openai_imported = False
+
+
+_DISALLOWED_OPEN_TURN_PROVIDERS = frozenset(
+    {
+        "ai21",
+        "anthropic",
+        "azure",
+        "azure_ai",
+        "bedrock",
+        "bedrock_converse",
+        "cerebras",
+        "cloudflare",
+        "cohere",
+        "cohere_chat",
+        "dashscope",
+        "deepseek",
+        "fireworks_ai",
+        "gemini",
+        "google",
+        "groq",
+        "huggingface",
+        "mistral",
+        "moonshot",
+        "novita",
+        "ollama",
+        "ollama_chat",
+        "openrouter",
+        "palm",
+        "perplexity",
+        "replicate",
+        "sambanova",
+        "together_ai",
+        "vertex_ai",
+        "vertex_ai_beta",
+        "volcengine",
+        "xai",
+        "zhipu",
+    }
+)
+_EXPLICIT_SELF_HOSTED_PROVIDERS = frozenset({"hosted_vllm", "vllm", "sglang", "llamacpp", "llama_cpp"})
+_DISALLOWED_OPEN_TURN_HOST_SUFFIXES = (
+    "ai21.com",
+    "amazonaws.com",
+    "anthropic.com",
+    "bigmodel.cn",
+    "cerebras.ai",
+    "cloudflare.com",
+    "cohere.ai",
+    "cohere.com",
+    "cognitiveservices.azure.com",
+    "dashscope.aliyuncs.com",
+    "deepseek.com",
+    "fireworks.ai",
+    "googleapis.com",
+    "groq.com",
+    "huggingface.co",
+    "inference.ai.azure.com",
+    "mistral.ai",
+    "models.ai.azure.com",
+    "moonshot.ai",
+    "moonshot.cn",
+    "novita.ai",
+    "openai.azure.com",
+    "openai.com",
+    "openrouter.ai",
+    "perplexity.ai",
+    "replicate.com",
+    "sambanova.ai",
+    "services.ai.azure.com",
+    "together.xyz",
+    "volces.com",
+    "x.ai",
+)
+_LOCAL_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa", ".cluster.local")
+_CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+_OLLAMA_DEFAULT_PORT = 11434
+_OPEN_TURN_REJECTION_STATUS_CODES = frozenset({400, 422})
+_INCOMPATIBLE_EXTRA_BODY_KEYS = frozenset(
+    {
+        "guided_choice",
+        "guided_grammar",
+        "guided_json",
+        "guided_regex",
+        "structured_outputs",
+    }
+)
+_CONTEXT_OVERFLOW_MARKERS = (
+    "context_length_exceeded",
+    "maximum context length",
+    "context window",
+    "context length",
+    "exceeds the available context size",
+    "exceeds the context size",
+    "input must have less than",
+    "prompt is too long",
+    "input is too long",
+    "too many tokens",
+    "max_model_len",
+    "maximum number of tokens",
+)
+
+
+def _is_local_or_private_host(host: str) -> bool:
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(_LOCAL_HOST_SUFFIXES):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "." not in host and ":" not in host
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_unspecified:
+        return True
+    return isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_NETWORK
+
+
+def _extract_allowed_open_turn_host(normalized_base: str) -> str | None:
+    """Parse api_base and return its normalized host when it is not Ollama or a blocked commercial API."""
+    url_to_parse = normalized_base if "://" in normalized_base else f"http://{normalized_base}"
+    parsed = urlparse(url_to_parse)
+    if parsed.scheme not in {"http", "https"}:
+        return None
+    host = (parsed.hostname or "").rstrip(".").lower()
+    if not host:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port == _OLLAMA_DEFAULT_PORT or "ollama" in host or "/ollama" in parsed.path.lower():
+        return None
+    if any(host == suffix or host.endswith(f".{suffix}") for suffix in _DISALLOWED_OPEN_TURN_HOST_SUFFIXES):
+        return None
+    return host
+
+
+def is_open_turn_continuation_endpoint(
+    provider: str | None,
+    api_base: str | None,
+    opt_in: bool | None = None,
+) -> bool:
+    """Return True only when the target endpoint is safe for open turn prefill flags."""
+    normalized_provider = (provider or "").strip().lower()
+    if opt_in is False or normalized_provider in _DISALLOWED_OPEN_TURN_PROVIDERS:
+        return False
+
+    normalized_base = (api_base or "").strip()
+    host = _extract_allowed_open_turn_host(normalized_base) if normalized_base else ""
+    if host is None:
+        return False
+
+    if normalized_provider in _EXPLICIT_SELF_HOSTED_PROVIDERS:
+        return True
+    if not normalized_base:
+        return False
+    if opt_in is True:
+        return normalized_provider in {"openai", "litellm_proxy", ""}
+    return normalized_provider in {"openai", ""} and _is_local_or_private_host(host)
+
+
+def _has_incompatible_open_turn_params(
+    response_format: dict | type[BaseModel] | None,
+    kwargs: dict[str, Any],
+) -> bool:
+    if response_format is not None and not (
+        isinstance(response_format, dict) and response_format.get("type") == "text"
+    ):
+        return True
+    for key in ("tools", "tool_choice", "functions", "function_call"):
+        if kwargs.get(key) is not None:
+            return True
+    extra_body = kwargs.get("extra_body")
+    if isinstance(extra_body, dict):
+        for key in _INCOMPATIBLE_EXTRA_BODY_KEYS:
+            if extra_body.get(key) is not None:
+                return True
+    return False
+
+
+def _get_http_status_code(exc: Exception) -> int | None:
+    status_code = getattr(exc, "status_code", None)
+    if isinstance(status_code, int):
+        return status_code
+    response = getattr(exc, "response", None)
+    response_status = getattr(response, "status_code", None)
+    if isinstance(response_status, int):
+        return response_status
+    if openai_imported:
+        if isinstance(exc, openai.BadRequestError):
+            return 400
+        if isinstance(exc, openai.UnprocessableEntityError):
+            return 422
+        litellm_unprocessable = getattr(litellm, "UnprocessableEntityError", None)
+        if litellm_unprocessable is not None and isinstance(exc, litellm_unprocessable):
+            return 422
+    return None
+
+
+def _is_context_window_overflow_error(exc: Exception) -> bool:
+    if openai_imported:
+        ctx_error_cls = getattr(litellm, "ContextWindowExceededError", None)
+        if ctx_error_cls is not None and isinstance(exc, ctx_error_cls):
+            return True
+
+    error_code = getattr(exc, "code", None)
+    if isinstance(error_code, str) and error_code.lower() == "context_length_exceeded":
+        return True
+
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        body_code = body.get("code")
+        if isinstance(body_code, str) and body_code.lower() == "context_length_exceeded":
+            return True
+        nested_error = body.get("error")
+        if isinstance(nested_error, dict):
+            nested_code = nested_error.get("code")
+            if isinstance(nested_code, str) and nested_code.lower() == "context_length_exceeded":
+                return True
+
+    message_parts = [str(exc)]
+    exc_message = getattr(exc, "message", None)
+    if isinstance(exc_message, str):
+        message_parts.append(exc_message)
+    combined = " ".join(message_parts).lower()
+    return any(marker in combined for marker in _CONTEXT_OVERFLOW_MARKERS)
+
+
+def _is_open_turn_rejection_error(exc: Exception) -> bool:
+    status_code = _get_http_status_code(exc)
+    if status_code not in _OPEN_TURN_REJECTION_STATUS_CODES:
+        return False
+    return not _is_context_window_overflow_error(exc)
 
 
 class JSONParser:
@@ -377,6 +613,7 @@ class APIBackend(ABC):
             self.cache = SQliteLazyCache(cache_location=self.cache_file_location)
 
         self.retry_wait_seconds = LLM_SETTINGS.retry_wait_seconds
+        self._open_turn_continuation_disabled: bool = False
 
     def build_chat_session(
         self,
@@ -622,6 +859,42 @@ class APIBackend(ABC):
                 # NOTE: assumption: systemprompt is always the first message
                 break
 
+    def _supports_open_turn_continuation(
+        self,
+        response_format: dict | type[BaseModel] | None = None,
+        **kwargs: Any,
+    ) -> bool:
+        """Return True if this backend targets an endpoint compatible with open turn continuation."""
+        return False
+
+    @staticmethod
+    def _build_open_turn_continuation_messages(
+        base_messages: list[dict[str, Any]],
+        accumulated_response: str,
+    ) -> list[dict[str, Any]]:
+        """Build messages ending with a single assistant turn containing the full partial text verbatim."""
+        request_messages = deepcopy(base_messages)
+        if (
+            request_messages
+            and request_messages[-1].get("role") == "assistant"
+            and isinstance(request_messages[-1].get("content"), str)
+        ):
+            request_messages[-1]["content"] = request_messages[-1]["content"] + accumulated_response
+        else:
+            request_messages.append({"role": "assistant", "content": accumulated_response})
+        return request_messages
+
+    @staticmethod
+    def _build_open_turn_continuation_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Return a shallow copy of kwargs with per request open turn prefill flags in extra_body."""
+        call_kwargs = dict(kwargs)
+        existing_extra_body = call_kwargs.get("extra_body")
+        extra_body = dict(existing_extra_body) if isinstance(existing_extra_body, dict) else {}
+        extra_body["continue_final_message"] = True
+        extra_body["add_generation_prompt"] = False
+        call_kwargs["extra_body"] = extra_body
+        return call_kwargs
+
     def _create_chat_completion_auto_continue(
         self,
         messages: list[dict[str, Any]],
@@ -659,21 +932,49 @@ class APIBackend(ABC):
 
         # 1) get a full response
         all_response = ""
+        base_messages = deepcopy(messages)
         new_messages = deepcopy(messages)
         # Loop to get a full response
         try_n = 6
         # Before retry loop, initialize the flag
         json_added = False
+        pending_open_turn_continuation = False
         for _ in range(try_n):  # for some long code, 3 times may not enough for reasoning models
             if response_format == {"type": "json_object"} and add_json_in_prompt and not json_added:
+                self._add_json_in_prompt(base_messages)
                 self._add_json_in_prompt(new_messages)
                 json_added = True
-            response, finish_reason = self._create_chat_completion_inner_function(
-                messages=new_messages,
-                response_format=response_format,
-                **kwargs,
-            )
+
+            if pending_open_turn_continuation and not self._open_turn_continuation_disabled:
+                request_messages = self._build_open_turn_continuation_messages(base_messages, all_response)
+                call_kwargs = self._build_open_turn_continuation_kwargs(kwargs)
+                try:
+                    response, finish_reason = self._create_chat_completion_inner_function(
+                        messages=request_messages,
+                        response_format=response_format,
+                        **call_kwargs,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    if not _is_open_turn_rejection_error(exc):
+                        raise
+                    self._open_turn_continuation_disabled = True
+                    logger.warning(
+                        f"Open turn continuation was rejected by the endpoint ({exc}); "
+                        "disabling open turn prefill for this backend instance and retrying without prefill flags."
+                    )
+                    response, finish_reason = self._create_chat_completion_inner_function(
+                        messages=new_messages,
+                        response_format=response_format,
+                        **kwargs,
+                    )
+            else:
+                response, finish_reason = self._create_chat_completion_inner_function(
+                    messages=new_messages,
+                    response_format=response_format,
+                    **kwargs,
+                )
             all_response += response
+            raw_finish_reason = finish_reason
 
             # Handle litellm bug: finish_reason='stop' but code block not closed
             # TODO: this is a temporary solution, and should be removed when litellm is fixed.
@@ -685,6 +986,13 @@ class APIBackend(ABC):
             if finish_reason is None or finish_reason != "length":
                 break  # we get a full response now.
             new_messages.append({"role": "assistant", "content": response})
+            pending_open_turn_continuation = (
+                raw_finish_reason == "length"
+                and bool(all_response)
+                and not self._open_turn_continuation_disabled
+                and not _has_incompatible_open_turn_params(response_format, kwargs)
+                and self._supports_open_turn_continuation(response_format=response_format, **kwargs)
+            )
         else:
             raise RuntimeError(f"Failed to continue the conversation after {try_n} retries.")
 

@@ -75,6 +75,16 @@ class LLMSettings(ExtendedBaseSettings):
     chat_token_limit: int = (
         100000  # 100000 is the maximum limit of gpt4, which might increase in the future version of gpt
     )
+    chat_continue_final_message: bool | None = None
+    """
+    Controls whether chat completions truncated by length send
+    continue_final_message=True and add_generation_prompt=False in extra_body.
+    None enables this automatically only for compatible self hosted endpoints
+    such as hosted_vllm or verified local/private OpenAI compatible servers,
+    while excluding commercial hosted APIs, arbitrary public URLs, and Ollama.
+    True opts in for custom remote endpoints outside the blocked providers;
+    False always disables these flags.
+    """
     default_system_prompt: str = "You are an AI assistant who helps to answer user's questions."
     system_prompt_role: str = "system"
     """Some models (like o1) do not support the 'system' role.

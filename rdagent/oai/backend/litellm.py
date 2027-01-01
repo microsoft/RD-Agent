@@ -1,6 +1,8 @@
 import copyreg
+import os
 from typing import Any, Literal, Optional, Type, TypedDict, Union, cast
 
+import litellm
 import numpy as np
 from litellm import (
     completion,
@@ -12,12 +14,13 @@ from litellm import (
     token_counter,
 )
 from litellm.exceptions import BadRequestError, Timeout
+from litellm.utils import get_llm_provider
 from pydantic import BaseModel
 
 from rdagent.log import LogColors
 from rdagent.log import rdagent_logger as logger
-from rdagent.oai.backend.base import APIBackend
-from rdagent.oai.llm_conf import LLMSettings
+from rdagent.oai.backend.base import APIBackend, is_open_turn_continuation_endpoint
+from rdagent.oai.llm_conf import LLM_SETTINGS, LLMSettings
 
 
 # NOTE: Patching! Otherwise, the exception will call the constructor and with following error:
@@ -122,6 +125,61 @@ class LiteLLMAPIBackend(APIBackend):
             temperature=temperature,
             max_tokens=max_tokens,
             reasoning_effort=reasoning_effort,
+        )
+
+    def _supports_open_turn_continuation(
+        self,
+        response_format: dict | type[BaseModel] | None = None,
+        **kwargs: Any,
+    ) -> bool:
+        complete_kwargs = self.get_complete_kwargs()
+        model = complete_kwargs["model"]
+        raw_prefix = model.split("/", 1)[0].lower() if "/" in model else ""
+        explicit_provider = kwargs.get("custom_llm_provider")
+        explicit_api_base = kwargs.get("api_base") or kwargs.get("base_url")
+
+        provider: str | None = None
+        resolved_api_base: str | None = explicit_api_base if isinstance(explicit_api_base, str) else None
+        try:
+            _, provider, _, provider_api_base = get_llm_provider(
+                model=model,
+                custom_llm_provider=explicit_provider if isinstance(explicit_provider, str) else None,
+                api_base=resolved_api_base,
+            )
+            if isinstance(provider_api_base, str) and provider_api_base:
+                resolved_api_base = provider_api_base
+        except Exception:  # noqa: BLE001
+            provider = explicit_provider if isinstance(explicit_provider, str) else raw_prefix
+
+        normalized_provider = (provider or "").strip().lower()
+        if not resolved_api_base:
+            env_api_base_by_provider = {
+                "hosted_vllm": os.getenv("HOSTED_VLLM_API_BASE"),
+                "vllm": os.getenv("VLLM_API_BASE"),
+                "openai": os.getenv("OPENAI_API_BASE") or os.getenv("OPENAI_BASE_URL"),
+                "litellm_proxy": os.getenv("LITELLM_PROXY_API_BASE"),
+            }
+            resolved_api_base = env_api_base_by_provider.get(normalized_provider)
+            if not resolved_api_base and isinstance(getattr(litellm, "api_base", None), str):
+                resolved_api_base = litellm.api_base
+
+        opt_in = (
+            LITELLM_SETTINGS.chat_continue_final_message
+            if LITELLM_SETTINGS.chat_continue_final_message is not None
+            else LLM_SETTINGS.chat_continue_final_message
+        )
+        if (
+            opt_in is None
+            and normalized_provider == "openai"
+            and raw_prefix != "openai"
+            and (explicit_provider or "").strip().lower() != "openai"
+        ):
+            return False
+
+        return is_open_turn_continuation_endpoint(
+            provider=normalized_provider,
+            api_base=resolved_api_base,
+            opt_in=opt_in,
         )
 
     def _create_chat_completion_inner_function(  # type: ignore[no-untyped-def] # noqa: C901, PLR0912, PLR0915
