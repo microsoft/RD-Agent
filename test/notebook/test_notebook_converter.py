@@ -1,6 +1,10 @@
+import contextlib
+import io
 import json
 import os
 import unittest
+
+import pytest
 
 from rdagent.components.coder.data_science.share.notebook import NotebookConverter
 
@@ -179,6 +183,114 @@ load_data()""",
                 normalize_nb_json_for_comparison(expected_notebook),
                 "Converted notebook should match expected output",
             )
+
+
+@pytest.mark.offline
+class TestNotebookConverterSysImportHandling(unittest.TestCase):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.converter = NotebookConverter()
+
+    def _convert(self, code):
+        return json.loads(self.converter.convert(task=None, code=code, stdout=""))
+
+    @staticmethod
+    def _first_code_cell_source(notebook):
+        return "".join(notebook["cells"][0]["source"])
+
+    def test_commented_import_sys_preserves_following_statement(self):
+        code = """import argparse
+# import sys
+SEED = 42
+parser = argparse.ArgumentParser()
+args = parser.parse_args()
+
+def main():
+    print("Section: Setup")
+    print(SEED)
+
+if __name__ == "__main__":
+    main()"""
+        notebook = self._convert(code)
+        source = self._first_code_cell_source(notebook)
+        self.assertIn("# import sys\nSEED = 42", source)
+        self.assertNotIn("# SEED = 42", source)
+
+        namespace = {}
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            for cell in notebook["cells"]:
+                if cell["cell_type"] == "code":
+                    exec("".join(cell["source"]), namespace)
+        self.assertIn("42", stdout.getvalue())
+
+    def test_import_sys_inside_string_literal_is_preserved(self):
+        code = '''import argparse
+TEXT = """
+import sys
+"""
+parser = argparse.ArgumentParser()
+args = parser.parse_args()
+
+def main():
+    print("Section: Setup")
+    print(TEXT)
+
+if __name__ == "__main__":
+    main()'''
+        source = self._first_code_cell_source(self._convert(code))
+        self.assertIn('TEXT = """\nimport sys\n"""', source)
+
+    def test_indented_import_sys_is_preserved(self):
+        code = """import argparse
+if True:
+    import sys
+SEED = 42
+parser = argparse.ArgumentParser()
+args = parser.parse_args()
+
+def main():
+    print("Section: Setup")
+    print(SEED)
+
+if __name__ == "__main__":
+    main()"""
+        source = self._first_code_cell_source(self._convert(code))
+        self.assertIn("if True:\n    import sys\nSEED = 42", source)
+
+    def test_semicolon_chained_import_sys_is_preserved(self):
+        code = """import argparse
+import sys; SEED = 99
+parser = argparse.ArgumentParser()
+args = parser.parse_args()
+
+def main():
+    print("Section: Setup")
+    print(SEED)
+
+if __name__ == "__main__":
+    main()"""
+        source = self._first_code_cell_source(self._convert(code))
+        self.assertIn("import sys; SEED = 99", source)
+        self.assertIn('sys.argv = ["main.py"]', source)
+
+    def test_standalone_top_level_import_sys_is_removed(self):
+        code = """import argparse
+import sys
+SEED = 42
+parser = argparse.ArgumentParser()
+args = parser.parse_args()
+
+def main():
+    print("Section: Setup")
+    print(SEED)
+
+if __name__ == "__main__":
+    main()"""
+        source = self._first_code_cell_source(self._convert(code))
+        self.assertEqual(source.count("import sys"), 1)
+        self.assertIn('sys.argv = ["main.py"]', source)
+        self.assertIn("SEED = 42", source)
 
 
 if __name__ == "__main__":
