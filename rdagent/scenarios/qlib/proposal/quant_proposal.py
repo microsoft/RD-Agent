@@ -127,7 +127,6 @@ class QlibQuantHypothesisGen(FactorAndModelHypothesisGen):
                         specific_trace.hist.insert(0, trace.hist[i])
                         factor_inserted = True
             if len(specific_trace.hist) > 0:
-                specific_trace.hist.reverse()
                 hypothesis_and_feedback = T("scenarios.qlib.prompts:hypothesis_and_feedback").r(
                     trace=specific_trace,
                 )
