@@ -34,7 +34,7 @@ class NotebookConverter:
 
         found_section_name = extract_first_section_name_from_code(main_function_body)
         if not found_section_name:
-            return "[Error] No sections found in the code. Expected to see 'print(\"Section: <section name>\")' as section dividers. Also make sure that they are actually run and not just comments."
+            return "[Error] No sections found in the code. Expected to see 'print(\"Section: <section name>\")' as section dividers at the top level of the main function. Also make sure that they are actually run and not just comments."
 
         return None
 
