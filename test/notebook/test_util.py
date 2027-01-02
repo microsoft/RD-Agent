@@ -517,6 +517,19 @@ class TestSplitOutputSections(unittest.TestCase):
             ],
         )
 
+    def test_unknown_section_at_start(self):
+        output = S(
+            [
+                "Section: Data Loading",
+                "Loading data...",
+                "Section: Training",
+                "Training model...",
+            ]
+        )
+        header, sections = split_output_sections(output, known_sections=["Training"])
+        self.assertEqual(header, S(["Section: Data Loading", "Loading data..."]))
+        self.assertListEqual(sections, [S(["Section: Training", "Training model..."])])
+
 
 class TestExtractSectionComments(unittest.TestCase):
     def test_happy_path(self):

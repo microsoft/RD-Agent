@@ -67,9 +67,9 @@ def split_sections(
     if current_section:
         sections.append("\n".join(current_section))
 
-    # If the first section does not match the header regex, treat it as a header section.
+    # Text before the first accepted section is a header section, even if it starts with an unknown section name.
     header_section = None
-    if sections and not re.search(section_header_regex, sections[0]):
+    if len(sections) > len(section_names):
         header_section = sections[0]
         sections = sections[1:]
 
@@ -132,10 +132,10 @@ def extract_comment_under_first_print(source_code) -> tuple[Optional[str], str]:
 
 def extract_first_section_name_from_code(source_code):
     """
-    Extract the first section name from the source code.
+    Extract the first section name from the top level of the source code.
     """
     parsed = ast.parse(source_code)
-    for node in ast.walk(parsed):
+    for node in parsed.body:
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
             call = node.value
             if getattr(call.func, "id", None) == "print" and call.args:

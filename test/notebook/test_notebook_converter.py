@@ -42,8 +42,51 @@ class TestNotebookConverter(unittest.TestCase):
             result = self.converter.validate_code_format(code)
             self.assertEqual(
                 result,
-                "[Error] No sections found in the code. Expected to see 'print(\"Section: <section name>\")' as section dividers. Also make sure that they are actually run and not just comments.",
+                "[Error] No sections found in the code. Expected to see 'print(\"Section: <section name>\")' as section dividers at the top level of the main function. Also make sure that they are actually run and not just comments.",
             )
+
+    def test_validation_only_nested_sections(self):
+        code = """def main():
+    if True:
+        print("Section: Data Loading")
+        print("Section: Training")
+"""
+        result = self.converter.validate_code_format(code)
+        self.assertIsNotNone(result)
+        self.assertIn("[Error] No sections found in the code.", result)
+
+    def test_validation_allows_nested_section_after_top_level_section(self):
+        with open(os.path.join(test_files_dir, "main2.py"), "r") as f:
+            self.assertIsNone(self.converter.validate_code_format(f.read()))
+
+    def test_nested_section_before_first_top_level_section(self):
+        nested_in_main = """def main():
+    if True:
+        print("Section: Data Loading")
+        print("rows=100")
+
+    print("Section: Training")
+    print("accuracy=0.92")
+"""
+        nested_in_helper = """def load():
+    print("Section: Data Loading")
+    print("rows=100")
+
+def main():
+    load()
+    print("Section: Training")
+    print("accuracy=0.92")
+"""
+        stdout = "Section: Data Loading\nrows=100\nSection: Training\naccuracy=0.92\n"
+        for code in (nested_in_main, nested_in_helper):
+            with self.subTest(code=code):
+                self.assertIsNone(self.converter.validate_code_format(code))
+                notebook = json.loads(self.converter.convert(task=None, code=code, stdout=stdout))
+                cells = notebook["cells"]
+                self.assertEqual([cell["cell_type"] for cell in cells], ["code", "markdown", "code"])
+                self.assertEqual("".join(cells[0]["outputs"][0]["text"]), "Section: Data Loading\nrows=100")
+                self.assertEqual("".join(cells[1]["source"]), "## Training\n")
+                self.assertEqual("".join(cells[2]["outputs"][0]["text"]), "Section: Training\naccuracy=0.92")
 
     def test_argparse_happy_path(self):
         code = """import argparse
